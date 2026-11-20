@@ -1,15 +1,16 @@
 # Status
 
-**Next action:** start M2: full-rebuild transforms (`fct_requests` with `close_quality`
-flags and UTC durations, `mart_closure_weekly` cohorts, `mart_degradation`), then the
-DQ suite. Also: write run summaries to `$GITHUB_STEP_SUMMARY` (artifact downloads are
+**Next action:** continue M2: `mart_degradation` (latest mature cohort vs trailing
+4-week baseline, min cohort 30), then the DQ suite (`check`) with warn/fail levels.
+`fct_requests` + `mart_closure_weekly` + `sla-watch transform` are done (M2a). Also: write run summaries to `$GITHUB_STEP_SUMMARY` (artifact downloads are
 blocked from the runner workspace) and bump actions to Node 24 versions.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
 | M0 design, decisions, skeleton, CI | done | 7 (partial) | `ci.yml` |
 | M1 extract + idempotent load + state | done; live-verified 2026-11-11 | 1, 2, 3, 5 | `tests/unit/test_soda_retry.py`, `tests/integration/test_extract_load_flow.py` |
-| M2 transforms, close quality, DQ, quarantine | todo | 4 (partial) | — |
+| M2a facts + weekly cohort mart, close quality, DST-safe durations | done (local, 2026-11-20) | 2 (transform part) | `tests/unit/test_transform_rules.py`, `tests/integration/test_transform_flow.py` |
+| M2b degradation mart, DQ suite | todo | 4 (partial) | — |
 | M3 report, Pages, scheduled pipeline, release-asset state, backfill workflow | todo | 6 | — |
 | M4 investigator | todo | 4 | — |
 | M5 delete reconciliation, README, fresh-checkout verification | todo | 7 | — |
@@ -21,6 +22,14 @@ blocked from the runner workspace) and bump actions to Node 24 versions.
   inserted 0 / unchanged 10,809, identical content checksum. `:updated_at` literals with
   `Z` accepted. Source refreshes in bulk (all rows share a narrow `:updated_at` band), so
   the 2h overlap re-reads the latest daily batch: correct, costs ~10s.
+
+## M2a notes
+- Ambiguous fall-back hour (01:00-01:59 on the first Sunday of November): read as the
+  first occurrence (EDT); a close time is re-read as EST only if EDT would put it before
+  creation. Covered by fixture 63000002 and a unit test.
+- Rows whose newer version was quarantined stay in `fct_requests` with
+  `stale_quarantined=1` and count only in `excluded_rows`.
+- `pct_Nd` is NULL until the whole created-week cohort is N days old (D5).
 
 ## Known risks / open questions
 - `SODA_APP_TOKEN` repository secret not yet set (optional; needed before daily schedule).

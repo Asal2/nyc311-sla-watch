@@ -6,9 +6,9 @@ import argparse
 import json
 import sys
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 
-from sla_watch import log, pipeline, warehouse
+from sla_watch import log, pipeline, transform, warehouse
 from sla_watch.config import Config
 from sla_watch.model import SOQL_SELECT
 from sla_watch.soda import SodaClient
@@ -32,6 +32,8 @@ def main(argv: list[str] | None = None) -> int:
     bf.add_argument("--start", type=date.fromisoformat, required=True)
     bf.add_argument("--end", type=date.fromisoformat, required=True, help="exclusive")
     bf.add_argument("--force", action="store_true", help="redo slices already completed")
+    tf = sub.add_parser("transform", help="full rebuild of fct_requests and marts")
+    tf.add_argument("--as-of", type=datetime.fromisoformat, default=None, help="UTC; default now")
     sub.add_parser("status", help="print warehouse counts and watermark as JSON")
     args = parser.parse_args(argv)
 
@@ -45,6 +47,19 @@ def main(argv: list[str] | None = None) -> int:
         pipeline.run_incremental(conn, _client(cfg), cfg, run_id)
     elif args.cmd == "backfill":
         pipeline.run_backfill(conn, _client(cfg), cfg, run_id, args.start, args.end, args.force)
+    elif args.cmd == "transform":
+        as_of = args.as_of or datetime.now(UTC)
+        if as_of.tzinfo is None:
+            as_of = as_of.replace(tzinfo=UTC)
+        res = transform.rebuild(conn, as_of)
+        log.event(
+            log.get("sla_watch.transform"),
+            "transform done",
+            fct_rows=res.fct_rows,
+            mart_rows=res.mart_rows,
+            close_quality=res.quality_counts,
+            checksum=res.checksum,
+        )
     elif args.cmd == "status":
         wm = warehouse.get_watermark(conn)
         out = {
