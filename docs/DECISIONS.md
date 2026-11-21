@@ -25,3 +25,4 @@ Reviews of design v1 (2026-11-11): **R** = reliability/correctness reviewer,
 | D18 | Cron at 06:17 UTC; keepalive for the 60-day inactivity rule | C9, R12 | Top-of-hour cron is delayed most; scheduled workflows auto-disable. |
 | D19 | `docs/STATUS.md` with milestone → criteria → tests and a "next action" line | C11 | Short autonomous sessions must resume without context. |
 | D20 | Kept ruff in `make lint` locally | C10 | Reviewer assumed ruff was missing; it is installed on the dev box. |
+| D21 | `mart_degradation` grain is community board × agency × complaint type (borough folded in); latest 7d-mature week vs **pooled** prior 4 weeks; `degraded` when drop ≥ 10 pp and both sides ≥ 30 requests; values in percent | R11, users §1 | District managers act per board; pooling stops one small week from swinging the baseline; percent keeps the report readable. Built in the same transaction as the other marts so a failed run changes nothing. |

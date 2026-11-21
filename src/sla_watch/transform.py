@@ -1,6 +1,7 @@
-"""Full-rebuild transforms: raw_requests -> fct_requests -> mart_closure_weekly.
+"""Full-rebuild transforms: raw_requests -> fct_requests -> mart_closure_weekly -> degradation.
 
 Design refs: D5 (mature-cohort "% closed within N days"), D6 (close_quality flags),
+D16 (degradation needs a minimum cohort size on both sides of the comparison),
 D7 (floating NY local time -> UTC durations, NY-local week boundaries), D9 (full rebuild
 in one transaction, so a re-run is byte-for-byte identical for the same input + as_of).
 """
@@ -18,6 +19,15 @@ NY = ZoneInfo("America/New_York")
 THRESHOLDS_DAYS = (3, 7, 14)
 INSTANT_CLOSE_SECONDS = 60
 SENTINEL_MAX_YEAR = 1901
+
+# Degradation (D16): compare the latest week that is mature for DEGRADATION_DAYS with the
+# pooled rate of the BASELINE_WEEKS mature weeks before it, per community board x agency x
+# complaint type. Pooling (sum closed / sum requests) keeps one tiny week from swinging
+# the baseline; MIN_COHORT applies to the latest week and to the pooled baseline.
+DEGRADATION_DAYS = 7
+BASELINE_WEEKS = 4
+MIN_COHORT = 30
+MIN_DROP_PP = 10.0  # percentage points
 
 TRANSFORM_SCHEMA = """
 DROP TABLE IF EXISTS fct_requests;
@@ -56,6 +66,22 @@ CREATE TABLE mart_closure_weekly (
     pct_14d         REAL,
     PRIMARY KEY (created_week, agency, complaint_type, borough, community_board)
 );
+
+DROP TABLE IF EXISTS mart_degradation;
+CREATE TABLE mart_degradation (
+    community_board   TEXT NOT NULL,
+    agency            TEXT NOT NULL,
+    complaint_type    TEXT NOT NULL,
+    latest_week       TEXT NOT NULL,   -- latest cohort mature for DEGRADATION_DAYS
+    latest_requests   INTEGER NOT NULL,
+    latest_pct        REAL,
+    baseline_weeks    INTEGER NOT NULL, -- weeks with data in the baseline window
+    baseline_requests INTEGER NOT NULL,
+    baseline_pct      REAL,
+    drop_pp           REAL,            -- baseline_pct - latest_pct, in percentage points
+    status            TEXT NOT NULL,   -- degraded | ok | insufficient_data
+    PRIMARY KEY (community_board, agency, complaint_type)
+);
 """
 
 
@@ -64,6 +90,7 @@ class TransformResult:
     fct_rows: int
     mart_rows: int
     quality_counts: dict[str, int]
+    degradation_counts: dict[str, int]
     checksum: str
 
 
@@ -169,6 +196,13 @@ def rebuild(conn: sqlite3.Connection, as_of: datetime) -> TransformResult:
                 ),
             )
         _build_mart(conn, as_of)
+        _build_degradation(conn, as_of)
+        degradation_counts = {
+            str(status): int(n)
+            for status, n in conn.execute(
+                "SELECT status, COUNT(*) FROM mart_degradation GROUP BY status ORDER BY status"
+            )
+        }
         fct_rows = int(conn.execute("SELECT COUNT(*) FROM fct_requests").fetchone()[0])
         mart_rows = int(conn.execute("SELECT COUNT(*) FROM mart_closure_weekly").fetchone()[0])
         checksum = mart_checksum(conn)
@@ -176,7 +210,9 @@ def rebuild(conn: sqlite3.Connection, as_of: datetime) -> TransformResult:
     except BaseException:
         conn.execute("ROLLBACK")
         raise
-    return TransformResult(fct_rows, mart_rows, dict(sorted(quality_counts.items())), checksum)
+    return TransformResult(
+        fct_rows, mart_rows, dict(sorted(quality_counts.items())), degradation_counts, checksum
+    )
 
 
 def _build_mart(conn: sqlite3.Connection, as_of: datetime) -> None:
@@ -207,9 +243,68 @@ def _build_mart(conn: sqlite3.Connection, as_of: datetime) -> None:
         )
 
 
+def latest_mature_week(as_of: datetime, days: int = DEGRADATION_DAYS) -> date:
+    """Monday of the newest NY-local created week whose every request is `days` old."""
+    cutoff = as_of.astimezone(NY).date() - timedelta(days=7 + days)
+    return cutoff - timedelta(days=cutoff.weekday())
+
+
+def degradation_status(
+    latest_requests: int, latest_pct: float | None, baseline_requests: int, drop_pp: float | None
+) -> str:
+    if latest_requests < MIN_COHORT or baseline_requests < MIN_COHORT or latest_pct is None:
+        return "insufficient_data"
+    if drop_pp is not None and drop_pp >= MIN_DROP_PP:
+        return "degraded"
+    return "ok"
+
+
+def _build_degradation(conn: sqlite3.Connection, as_of: datetime) -> None:
+    latest = latest_mature_week(as_of)
+    first_base = latest - timedelta(weeks=BASELINE_WEEKS)
+    n = DEGRADATION_DAYS
+    rows = conn.execute(
+        "SELECT community_board, agency, complaint_type, "
+        f"SUM(CASE WHEN created_week = :latest THEN requests ELSE 0 END), "
+        f"SUM(CASE WHEN created_week = :latest THEN closed_{n}d ELSE 0 END), "
+        "COUNT(DISTINCT CASE WHEN created_week < :latest AND requests > 0 "
+        "THEN created_week END), "
+        f"SUM(CASE WHEN created_week < :latest THEN requests ELSE 0 END), "
+        f"SUM(CASE WHEN created_week < :latest THEN closed_{n}d ELSE 0 END) "
+        "FROM mart_closure_weekly WHERE created_week BETWEEN :first AND :latest "
+        "GROUP BY community_board, agency, complaint_type "
+        "ORDER BY community_board, agency, complaint_type",
+        {"latest": latest.isoformat(), "first": first_base.isoformat()},
+    ).fetchall()
+    for cb, agency, ctype, l_req, l_closed, b_weeks, b_req, b_closed in rows:
+        l_pct = round(100.0 * l_closed / l_req, 2) if l_req else None
+        b_pct = round(100.0 * b_closed / b_req, 2) if b_req else None
+        drop = round(b_pct - l_pct, 2) if l_pct is not None and b_pct is not None else None
+        conn.execute(
+            "INSERT INTO mart_degradation VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                cb,
+                agency,
+                ctype,
+                latest.isoformat(),
+                l_req,
+                l_pct,
+                b_weeks,
+                b_req,
+                b_pct,
+                drop,
+                degradation_status(l_req, l_pct, b_req, drop),
+            ),
+        )
+
+
 def mart_checksum(conn: sqlite3.Connection) -> str:
     digest = hashlib.sha256()
-    for table, key in (("fct_requests", "unique_key"), ("mart_closure_weekly", "1,2,3,4,5")):
+    for table, key in (
+        ("fct_requests", "unique_key"),
+        ("mart_closure_weekly", "1,2,3,4,5"),
+        ("mart_degradation", "1,2,3"),
+    ):
         for row in conn.execute(f"SELECT * FROM {table} ORDER BY {key}"):
             digest.update(json.dumps([table, *row], default=str).encode())
     return digest.hexdigest()

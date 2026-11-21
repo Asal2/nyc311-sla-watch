@@ -58,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
             fct_rows=res.fct_rows,
             mart_rows=res.mart_rows,
             close_quality=res.quality_counts,
+            degradation=res.degradation_counts,
             checksum=res.checksum,
         )
     elif args.cmd == "status":
