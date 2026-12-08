@@ -9,8 +9,9 @@ import sqlite3
 import sys
 import uuid
 from datetime import UTC, date, datetime
+from pathlib import Path
 
-from sla_watch import dq, log, pipeline, transform, warehouse
+from sla_watch import dq, log, pipeline, report, transform, warehouse
 from sla_watch.config import Config
 from sla_watch.model import SOQL_SELECT
 from sla_watch.soda import SodaClient
@@ -38,6 +39,11 @@ def main(argv: list[str] | None = None) -> int:
     tf.add_argument("--as-of", type=datetime.fromisoformat, default=None, help="UTC; default now")
     ck = sub.add_parser("check", help="data-quality suite; exit 1 if publishing is blocked")
     ck.add_argument("--as-of", type=datetime.fromisoformat, default=None, help="UTC; default now")
+    rp = sub.add_parser("report", help="write the static site; stale copy if DQ blocked it")
+    rp.add_argument("--out", type=Path, required=True)
+    rp.add_argument("--previous", type=Path, default=None, help="currently published site")
+    rp.add_argument("--bootstrap", action="store_true", help="allow a placeholder first deploy")
+    rp.add_argument("--as-of", type=datetime.fromisoformat, default=None, help="UTC; default now")
     sub.add_parser("status", help="print warehouse counts and watermark as JSON")
     args = parser.parse_args(argv)
 
@@ -68,6 +74,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     elif args.cmd == "check":
         return _check(conn, as_of)
+    elif args.cmd == "report":
+        return _report(conn, args.out, as_of, args.previous, args.bootstrap)
     elif args.cmd == "status":
         wm = warehouse.get_watermark(conn)
         out = {
@@ -104,6 +112,28 @@ def _check(conn: sqlite3.Connection, as_of: datetime) -> int:
     blocked = dq.blocking(results)
     log.event(logger, "dq_done", blocked=blocked, checked_run_id=run_id)
     return 1 if blocked else 0
+
+
+def _report(
+    conn: sqlite3.Connection, out: Path, as_of: datetime, previous: Path | None, bootstrap: bool
+) -> int:
+    logger = log.get("sla_watch.report")
+    try:
+        code, status = report.build(conn, out, as_of, previous, bootstrap)
+    except report.PreviousSiteError as exc:
+        log.event(logger, "report_refused", error=str(exc))
+        return report.EXIT_NO_PREVIOUS
+    sizes = {p.name: p.stat().st_size for p in sorted(out.iterdir()) if p.is_file()}
+    log.event(
+        logger,
+        "report_written",
+        stale=status["stale"],
+        blocked_by=status["blocked_by"],
+        degraded=status["degraded_count"],
+        pipeline_lag_hours=status["pipeline_lag_hours"],
+        bytes=sizes,
+    )
+    return code
 
 
 if __name__ == "__main__":

@@ -40,3 +40,16 @@ Reviews of design v1 (2026-11-11): **R** = reliability/correctness reviewer,
 | D28 | `dq_results` PK (run_id of the checked batch, check_id), replaced on re-check; `details_json` carries evidence (batch ids, baselines, top reasons/agencies, 5 sample keys) and both thresholds | R2-5, C2-5 | Re-checking is idempotent; M4's investigator gets its evidence from SQLite. |
 | D29 | Cut `null_location`; job summary is one Markdown table | C2-2, C2-6 | Not needed by any criterion or user; JSON logs hold the rest. |
 | D30 | Deferred: uploading state when a run fails (R2-5) → M3, where state upload is built | R2-5 | Nothing uploads state yet. |
+
+### M3a review (2026-12-08): **R3** = reliability reviewer, **C3** = complexity/cost reviewer
+
+| # | Decision | Source | Reasoning |
+|---|---|---|---|
+| D31 | `report` gates itself from SQLite: latest incremental batch succeeded, **every** check has a `dq_results` row for that run, none `fail`/`error`, and the oldest `checked_at` ≥ `transform_built_at` | R3-1 | "No fail rows" would publish when a check never ran, or when marts were rebuilt after the check. No workflow flag to forget. |
+| D32 | Stale mode re-renders from the previous site's `report.json` (render input) and copies its CSVs byte for byte; no HTML splicing | C3-4 | Banner can't stack; no marker surgery. `stale_since` is carried over so readers see how long it has been stale (R3-9). |
+| D33 | A missing/unreadable `--previous` exits 2 and writes nothing deployable; placeholder page only with `--bootstrap` | R3-2 | A failed fetch of the live site must never replace a good report with an empty one. |
+| D34 | CSV formula escaping only on text cells; numbers never escaped | R3-3, C3-1 | Prefixing `-` would turn a negative drop into text. |
+| D35 | `status.json` lags are measured to the batch behind the **published** data (`published_batch_finished_at`, `data_through`); a stale site shows a growing pipeline lag | R3-4 | Measured at report time, lag would always read ~0 h and criterion 6 could never fail. |
+| D36 | Exit codes: 0 published, 3 stale, 2 refused. Workflow (M3b) deploys on 0 or 3, with `if: always()` after `check` | R3-5, C3-9 | A gate that closes while `check` passed must not look green. |
+| D37 | Board-grouped "Falling behind" tables with anchors, evidence columns (both shares, drop, both request counts) and a readable week range; agency overview cut; CSP meta tag, everything HTML-escaped, aggregates only | C3-2, C3-3, C3-6, R3-7 | Users act per board and quote numbers; the overview had no user story; the public site shows untrusted source text. |
+| D38 | Rejected: atomic temp-dir swap (R3-8) — Actions writes into a fresh dir that is uploaded whole; kept the guard that `--out` and `--previous` must not overlap. `generated_at` = `as_of`, so output is a pure function of (DB, as_of) | C3-7, C3-5, R3-6 | Less code, same safety on the runner. Default `as_of` stays "now" because stale lags need the wall clock. |

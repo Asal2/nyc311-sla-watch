@@ -1,10 +1,10 @@
 # Status
 
-**Next action:** M3 — `sla-watch report` (HTML + CSV + `status.json`), GitHub Pages
-publish gated on `check` exit 0 (stale banner otherwise), daily scheduled workflow
-(cron 06:17 UTC) that runs extract-load → transform → check → report, state as
-release assets (upload even when `check` fails, D30), backfill workflow. Also bump
-actions to Node 24 versions.
+**Next action:** M3b — daily scheduled workflow (cron 06:17 UTC): restore state from the
+newest release asset → extract-load → transform → check → `report --previous <live Pages
+site>` (`if: always()`, deploy on exit 0 or 3, D36) → upload state as a new release asset
+(also when `check` fails, D30); first deploy with `--bootstrap`; backfill workflow; Node 24
+action versions. Asal must enable Pages (Source: GitHub Actions) — ask when M3b is ready.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -13,7 +13,8 @@ actions to Node 24 versions.
 | M2a facts + weekly cohort mart, close quality, DST-safe durations | done; pushed 2026-12-07, CI green | 2 (transform part) | `tests/unit/test_transform_rules.py`, `tests/integration/test_transform_flow.py` |
 | M2b degradation mart | done; pushed 2026-12-07, CI green | 4 (partial) | `tests/unit/test_transform_rules.py`, `tests/integration/test_degradation_flow.py` |
 | M2c DQ suite (`check`), source count at extract | done 2026-12-07 | 4 (check fails on injected bad batch) | `tests/unit/test_dq_rules.py`, `tests/integration/test_dq_flow.py` |
-| M3 report, Pages, scheduled pipeline, release-asset state, backfill workflow | todo | 6 | — |
+| M3a `report`: HTML + CSVs + status.json, DQ gate, stale mode | done 2026-12-08 | 4 (report not republished, stale banner), 6 (lag fields) | `tests/unit/test_report_helpers.py`, `tests/integration/test_report_flow.py` |
+| M3b Pages, scheduled pipeline, release-asset state, backfill workflow | todo | 3, 6 | — |
 | M4 investigator | todo | 4 | — |
 | M5 delete reconciliation, README, fresh-checkout verification | todo | 7 | — |
 
@@ -52,6 +53,12 @@ actions to Node 24 versions.
   new_complaint_types, bad_close_rate (warn). Thresholds are constants at the top of
   `dq.py`.
 - Old state DBs are migrated in place on connect (3 new `batches` columns).
+
+## M3a notes
+- `sla-watch report --out DIR [--previous DIR] [--bootstrap] [--as-of]`; exit 0 published,
+  3 stale (previous site re-rendered with a banner), 2 refused (gate closed, no usable
+  previous site, no `--bootstrap`). Plan: [plan-m3a-report.md](plan-m3a-report.md); D31–D38.
+- `report.json` in the site is the render input for the next stale run; keep it deployed.
 
 ## Known risks / open questions
 - `SODA_APP_TOKEN` repository secret not yet set (optional; needed before daily schedule).
