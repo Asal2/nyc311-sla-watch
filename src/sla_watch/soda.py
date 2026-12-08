@@ -114,6 +114,13 @@ class SodaClient:
             self.sleep(delay)
         raise SodaError(f"retries exhausted after {self.retry.max_attempts} attempts: {last_error}")
 
+    def count(self, where: str) -> int:
+        """Server-side `count(*)` of rows matching `where` (used by the completeness check)."""
+        rows = self._get({"$select": "count(*) AS n", "$where": where})
+        if len(rows) != 1 or "n" not in rows[0]:
+            raise SodaError(f"unexpected count payload: {str(rows)[:200]}")
+        return int(rows[0]["n"])
+
     def iter_pages(
         self,
         base_where: str,

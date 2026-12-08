@@ -45,6 +45,10 @@ jobs:
           print("before", b); print("after", a)
           assert a["rows"] >= b["rows"] > 0, "expected rows and no shrinkage"
           EOF
+      - name: Transform + data-quality suite on live data
+        run: |
+          python -m sla_watch.cli transform
+          python -m sla_watch.cli check
       - name: Sample of real rows for fixture review
         run: |
           python - <<'EOF'

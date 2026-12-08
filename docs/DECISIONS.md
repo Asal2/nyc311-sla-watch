@@ -26,3 +26,17 @@ Reviews of design v1 (2026-11-11): **R** = reliability/correctness reviewer,
 | D19 | `docs/STATUS.md` with milestone → criteria → tests and a "next action" line | C11 | Short autonomous sessions must resume without context. |
 | D20 | Kept ruff in `make lint` locally | C10 | Reviewer assumed ruff was missing; it is installed on the dev box. |
 | D21 | `mart_degradation` grain is community board × agency × complaint type (borough folded in); latest 7d-mature week vs **pooled** prior 4 weeks; `degraded` when drop ≥ 10 pp and both sides ≥ 30 requests; values in percent | R11, users §1 | District managers act per board; pooling stops one small week from swinging the baseline; percent keeps the report readable. Built in the same transaction as the other marts so a failed run changes nothing. |
+
+### M2c review (2026-12-07): **R2** = reliability reviewer, **C2** = complexity/cost reviewer
+
+| # | Decision | Source | Reasoning |
+|---|---|---|---|
+| D22 | Source `count(*)` taken at extract time, **before** paging, over `[window_start, extract start NY-local)`; stored on the batch. `check` reads SQLite only. A failed count is stored as NULL (load continues) and completeness reports `error` | C2-1, R2-1 | Counting at check time compared two moments and failed after every bulk publish; counting first means landed ⊇ counted unless rows are really lost. Keeps `check` offline (criterion 1). |
+| D23 | Completeness counts distinct quarantined keys (not already landed) as landed | R2-2 | They exist at source; otherwise one bad batch trips both `contract` and `completeness`. |
+| D24 | Freshness is **warn** only and also watches `max(created_date)` lag; lags use `as_of` | C2-3, R2-6 | Criterion 6: source lag is reported, not counted against the pipeline. Bulk republishes refresh `:updated_at` on old rows and hide a stall. |
+| D25 | Volume uses day D-2, median of the same weekday over 4 weeks, NY-local `created_date`; every baseline check returns `skipped` without 28+ days of history | R2-4, R2-7 | Yesterday is still filling in at 01:17 ET; median resists one holiday/storm week; first runs and dev windows must not warn on everything. |
+| D26 | `bad_close_rate` compares each agency's last 7 days with its own prior 28 days (warn on +10 pp, ≥ 30 rows each side) | R2-8 | Some agencies always close instantly/as duplicates; a fixed 20 % would warn forever and get ignored. |
+| D27 | Status set pass/warn/fail/skipped/**error**; `fail` and `error` exit 1. A `run_state` precondition fails/errors when the latest incremental batch did not succeed or marts were built before it. `contract` reads only succeeded batches of that run and is `skipped` under 200 fetched rows | C2-4, R2-3, R2 extra | A crashing or missing check must never let data publish. Small batches made the rate meaningless. |
+| D28 | `dq_results` PK (run_id of the checked batch, check_id), replaced on re-check; `details_json` carries evidence (batch ids, baselines, top reasons/agencies, 5 sample keys) and both thresholds | R2-5, C2-5 | Re-checking is idempotent; M4's investigator gets its evidence from SQLite. |
+| D29 | Cut `null_location`; job summary is one Markdown table | C2-2, C2-6 | Not needed by any criterion or user; JSON logs hold the rest. |
+| D30 | Deferred: uploading state when a run fails (R2-5) → M3, where state upload is built | R2-5 | Nothing uploads state yet. |

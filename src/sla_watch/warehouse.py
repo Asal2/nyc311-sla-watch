@@ -68,7 +68,24 @@ CREATE TABLE IF NOT EXISTS batches (
     rows_quarantined  INTEGER NOT NULL DEFAULT 0,
     watermark_before  TEXT,
     watermark_after   TEXT,
-    status            TEXT NOT NULL DEFAULT 'running'
+    status            TEXT NOT NULL DEFAULT 'running',
+    window_start      TEXT,     -- NY-local floating; completeness window [window_start,
+    count_cutoff      TEXT,     -- count_cutoff), both captured before the extract (D22)
+    source_count      INTEGER   -- SODA count(*) for that window; NULL if the count failed
+);
+
+CREATE TABLE IF NOT EXISTS dq_results (
+    run_id          TEXT NOT NULL,   -- run_id of the incremental batch that was checked
+    check_id        TEXT NOT NULL,
+    checked_at      TEXT NOT NULL,
+    as_of           TEXT NOT NULL,
+    level           TEXT NOT NULL,   -- severity when violated: fail | warn
+    status          TEXT NOT NULL,   -- pass | warn | fail | skipped | error
+    observed        REAL,
+    warn_threshold  REAL,
+    fail_threshold  REAL,
+    details_json    TEXT NOT NULL,   -- evidence for the investigator (M4)
+    PRIMARY KEY (run_id, check_id)
 );
 """
 
@@ -94,6 +111,13 @@ _CONTENT_COLS = [
 
 WATERMARK_KEY = "incremental_watermark"
 
+# Columns added after the first live state DB existed: (table, column, type).
+_MIGRATIONS = [
+    ("batches", "window_start", "TEXT"),
+    ("batches", "count_cutoff", "TEXT"),
+    ("batches", "source_count", "INTEGER"),
+]
+
 
 def connect(path: Path | str) -> sqlite3.Connection:
     if str(path) != ":memory:":
@@ -103,7 +127,16 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns missing from state DBs created by older versions (idempotent)."""
+    for table, column, sql_type in _MIGRATIONS:
+        cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
 
 
 def _now() -> str:
@@ -211,7 +244,7 @@ def content_checksum(conn: sqlite3.Connection) -> str:
 
 
 def count(conn: sqlite3.Connection, table: str = "raw_requests") -> int:
-    allowed = {"raw_requests", "quarantine", "batches"}
+    allowed = {"raw_requests", "quarantine", "batches", "dq_results"}
     if table not in allowed:
         raise ValueError(table)
     return int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])

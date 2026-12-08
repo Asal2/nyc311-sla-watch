@@ -19,6 +19,13 @@ _UPD_GE = re.compile(r":updated_at >= '([^']+)'")
 _KEYSET = re.compile(r":updated_at > '([^']+)' OR \(:updated_at = '([^']+)' AND :id > '([^']+)'\)")
 
 
+def _matches_created(row: dict[str, Any], where: str) -> bool:
+    created = _norm_created(str(row.get("created_date", "")))
+    if (m := _CREATED_GE.search(where)) and created < m.group(1)[:19]:
+        return False
+    return not ((m := _CREATED_LT.search(where)) and created >= m.group(1)[:19])
+
+
 class MalformedQuery(ValueError):
     pass
 
@@ -32,6 +39,14 @@ class FakeSoda:
         self.rows = list(rows)
         self.fail_queue: list[tuple[int, dict[str, str]]] = []
         self.requests: list[dict[str, str]] = []
+        self.count_bias = 0  # added to count(*) answers, to simulate rows lost in transit
+        self.count_error: int | None = None  # HTTP status to answer count(*) with
+
+    def count(self, params: dict[str, str]) -> list[dict[str, Any]]:
+        """`$select=count(*) AS n` -> [{"n": "<str>"}], like SODA (numbers as strings)."""
+        where = params.get("$where", "")
+        rows = [r for r in self.rows if _matches_created(r, where)]
+        return [{"n": str(len(rows) + self.count_bias)}]
 
     def query(self, params: dict[str, str]) -> list[dict[str, Any]]:
         fields = [f.strip() for f in params.get("$select", "").split(",") if f.strip()]
@@ -78,8 +93,15 @@ def serve(fake: FakeSoda) -> Iterator[str]:
                 self.end_headers()
                 self.wfile.write(b'{"error": "injected"}')
                 return
+            is_count = params.get("$select", "").lower().startswith("count(*)")
+            if is_count and fake.count_error is not None:
+                self.send_response(fake.count_error)
+                self.end_headers()
+                self.wfile.write(b'{"error": "count failed"}')
+                return
             try:
-                body = json.dumps(fake.query(params)).encode()
+                result = fake.count(params) if is_count else fake.query(params)
+                body = json.dumps(result).encode()
             except MalformedQuery as exc:
                 self.send_response(400)
                 self.end_headers()

@@ -206,6 +206,13 @@ def rebuild(conn: sqlite3.Connection, as_of: datetime) -> TransformResult:
         fct_rows = int(conn.execute("SELECT COUNT(*) FROM fct_requests").fetchone()[0])
         mart_rows = int(conn.execute("SELECT COUNT(*) FROM mart_closure_weekly").fetchone()[0])
         checksum = mart_checksum(conn)
+        # Wall clock, not as_of: `check` compares it with the latest batch's finished_at
+        # to refuse checking marts built before the newest load.
+        conn.execute(
+            "INSERT INTO pipeline_state(key, value) VALUES ('transform_built_at', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (datetime.now(UTC).isoformat(timespec="seconds"),),
+        )
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

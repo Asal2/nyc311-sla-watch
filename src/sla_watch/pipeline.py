@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from sla_watch import log, warehouse
 from sla_watch.config import Config
 from sla_watch.model import validate
-from sla_watch.soda import Row, SodaClient
+from sla_watch.soda import Row, SodaClient, SodaError
 
 logger = log.get(__name__)
 NY = ZoneInfo("America/New_York")
@@ -157,8 +157,10 @@ def run_incremental(
         start_ts = EPOCH
     else:
         start_ts = _fmt_utc(_parse_utc(wm[0]) - timedelta(hours=cfg.overlap_hours))
-    base_where = f"created_date >= '{window_start(now_utc, cfg.window_days)}'"
+    ws = window_start(now_utc, cfg.window_days)
+    base_where = f"created_date >= '{ws}'"
     batch_id = _begin_batch(conn, run_id, "incremental", wm[0] if wm else None)
+    _record_source_count(conn, client, batch_id, ws, now_utc)
     result = BatchResult(
         batch_id=batch_id, kind="incremental", watermark_before=wm[0] if wm else None
     )
@@ -169,6 +171,30 @@ def run_incremental(
         result,
         move_watermark=True,
         landing_dir=cfg.landing_dir,
+    )
+
+
+def _record_source_count(
+    conn: sqlite3.Connection, client: SodaClient, batch_id: str, ws: str, now_utc: datetime
+) -> None:
+    """Count the window at source BEFORE extracting (D22).
+
+    Rows only get added to the window over time, so everything counted here is
+    present at source when the extract runs: landed >= counted unless rows are lost.
+    The cutoff is the extract start in NY local time; both sides of the completeness
+    check use the same [window_start, cutoff) range. A failed count must not stop the
+    load, so it is recorded as NULL and the completeness check reports `error`.
+    """
+    cutoff = now_utc.astimezone(NY).strftime("%Y-%m-%dT%H:%M:%S")
+    source_count: int | None
+    try:
+        source_count = client.count(f"created_date >= '{ws}' AND created_date < '{cutoff}'")
+    except SodaError as exc:
+        log.event(logger, "source_count_failed", error=str(exc)[:300])
+        source_count = None
+    conn.execute(
+        "UPDATE batches SET window_start=?, count_cutoff=?, source_count=? WHERE batch_id=?",
+        (ws, cutoff, source_count, batch_id),
     )
 
 

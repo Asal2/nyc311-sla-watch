@@ -61,8 +61,10 @@ def test_initial_load_exact_records(env: tuple[FakeSoda, str, Config]) -> None:
     assert "created_date" in reasons["63000008"]
     # watermark = max loaded (:updated_at, :id), set in the same transaction
     assert warehouse.get_watermark(conn) == ("2026-11-01T10:00:05.000Z", "row-aab0")
-    # paginated with page_size=3 -> 4 pages, keyset not offset
-    assert len(fake.requests) == 4
+    # one count(*) for the completeness check, then page_size=3 -> 4 keyset pages
+    pages = [p for p in fake.requests if not p["$select"].startswith("count(*)")]
+    assert len(pages) == 4
+    assert fake.requests[0]["$select"] == "count(*) AS n"
     assert all("$offset" not in p for p in fake.requests)
     # landing batch + manifest written with checksum
     manifest = json.loads((cfg.landing_dir / f"{res.batch_id}.manifest.json").read_text())
