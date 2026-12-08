@@ -3,8 +3,7 @@
 **Next action:** M3 — `sla-watch report` (HTML + CSV + `status.json`), GitHub Pages
 publish gated on `check` exit 0 (stale banner otherwise), daily scheduled workflow
 (cron 06:17 UTC) that runs extract-load → transform → check → report, state as
-release assets (upload even when `check` fails, D30), backfill workflow. Before that:
-run `live-smoke` to confirm `count(*) AS n` and `check` on real data. Also bump
+release assets (upload even when `check` fails, D30), backfill workflow. Also bump
 actions to Node 24 versions.
 
 | Milestone | State | Proves criteria | Tests |
@@ -25,6 +24,12 @@ actions to Node 24 versions.
   inserted 0 / unchanged 10,809, identical content checksum. `:updated_at` literals with
   `Z` accepted. Source refreshes in bulk (all rows share a narrow `:updated_at` band), so
   the 2h overlap re-reads the latest daily batch: correct, costs ~10s.
+
+- 2026-12-07 run 47956928577 (334b7ad): 2-day window, 10,959 rows, 0 quarantined; rerun
+  unchanged 10,959. Transform: 10,765 ok, 192 instant_close, 2 close_before_create.
+  `check` exit 0: completeness pass (SODA `count(*) AS n` accepted, 0 missing), contract
+  pass, freshness pass (update lag 22.3h), volume/new types/bad close skipped (history
+  < 28 days, as designed).
 
 ## M2a notes
 - Ambiguous fall-back hour (01:00-01:59 on the first Sunday of November): read as the
