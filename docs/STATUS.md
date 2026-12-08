@@ -1,9 +1,13 @@
 # Status
 
-**Next action:** M3b live bring-up — waits on Asal enabling Pages (Settings → Pages →
-Source: GitHub Actions). Then dispatch `pipeline.yml` with `bootstrap=true` once, confirm
-the snapshot pair in release `state` and the live site, and watch 3 consecutive scheduled
-days (criterion 6). Meanwhile: M4 investigator.
+**Next action:** M3c — sliced extract. Live runs on 2026-12-08 showed SODA cannot
+serve the first page of a 90- or 45-day window (60s read timeouts + 503s), while 14 days
+works (141,976 rows). Each bulk refresh re-touches ~64% of rows (90,444 of 141,976 re-read
+on the 14-day rerun), so the daily incremental over 90 days would hit the same wall.
+Plan → review → build: split `extract-load` (bootstrap and incremental) into created_date
+slices of ≤ 14 days sharing one keyset start; advance the watermark only after every
+slice succeeds, to a value that keeps D2's invariant (e.g. min of per-slice max keys),
+resumable per slice. Then bootstrap again. Pages: waiting on Asal (Gmail 1a25706f36d3da9b).
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -13,7 +17,7 @@ days (criterion 6). Meanwhile: M4 investigator.
 | M2b degradation mart | done; pushed 2026-12-07, CI green | 4 (partial) | `tests/unit/test_transform_rules.py`, `tests/integration/test_degradation_flow.py` |
 | M2c DQ suite (`check`), source count at extract | done 2026-12-07 | 4 (check fails on injected bad batch) | `tests/unit/test_dq_rules.py`, `tests/integration/test_dq_flow.py` |
 | M3a `report`: HTML + CSVs + status.json, DQ gate, stale mode | done 2026-12-08 | 4 (report not republished, stale banner), 6 (lag fields) | `tests/unit/test_report_helpers.py`, `tests/integration/test_report_flow.py` |
-| M3b Pages, scheduled pipeline, release-asset state, backfill workflow | built 2026-12-08; live bring-up waits on Pages | 3, 6 | `tests/unit/test_state_names.py`, `tests/integration/test_state_flow.py`, `pipeline.yml` |
+| M3b Pages, scheduled pipeline, release-asset state, backfill workflow | built 2026-12-08; bootstrap blocked by M3c, deploy by Pages | 3, 6 | `tests/unit/test_state_names.py`, `tests/integration/test_state_flow.py`, `pipeline.yml` |
 | M4 investigator | todo | 4 | — |
 | M5 delete reconciliation, README, fresh-checkout verification | todo | 7 | — |
 
@@ -30,6 +34,13 @@ days (criterion 6). Meanwhile: M4 investigator.
   `check` exit 0: completeness pass (SODA `count(*) AS n` accepted, 0 missing), contract
   pass, freshness pass (update lag 22.3h), volume/new types/bad close skipped (history
   < 28 days, as designed).
+
+- 2026-12-08 run 48134314955 (pipeline, bootstrap, fc5e77a): 90-day first page timed
+  out 6x → extract failed; pack refused the watermark-less DB (D42, nothing uploaded);
+  report exit 3 placeholder; deploy 404 (Pages not enabled). Safety rails behaved.
+- 2026-12-08 run 48135810713 (live-smoke, 14 days): 141,976 rows after 503/timeout
+  retries; rerun re-read 90,444, unchanged, same checksum; check not blocked.
+- 2026-12-08 run 48136776735 (live-smoke, 45 days): first page failed (timeouts, 503).
 
 ## M2a notes
 - Ambiguous fall-back hour (01:00-01:59 on the first Sunday of November): read as the
