@@ -1,0 +1,204 @@
+name: pipeline
+
+# Daily: restore state -> extract-load -> transform -> check -> report -> save state,
+# then deploy the site to GitHub Pages. Backfills are manual runs of the same pipeline.
+# Step outcomes and what they mean: docs/plan-m3b-pipeline.md (as built: D39-D47).
+on:
+  schedule:
+    - cron: "17 6 * * *"   # daily run (D18)
+    - cron: "47 12 * * *"  # catch-up; does nothing if today's snapshot exists (R4-8)
+  workflow_dispatch:
+    inputs:
+      bootstrap:
+        description: "First run only: start from an empty warehouse (refused if a snapshot exists)"
+        type: boolean
+        default: false
+      backfill_start:
+        description: "Optional backfill start, YYYY-MM-DD (created_date)"
+        type: string
+        default: ""
+      backfill_end:
+        description: "Optional backfill end, YYYY-MM-DD, exclusive (max 400 days)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-state  # shared with live-smoke; never cancel a run holding state
+  cancel-in-progress: false
+
+env:
+  STATE_TAG: state
+  KEEP_SNAPSHOTS: "5"
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::the pipeline holds production state; run it from main only"
+            exit 1
+          fi
+          run=true
+          if [ "$EVENT" = schedule ] && [ "$SCHEDULE" = "47 12 * * *" ] &&
+            .github/scripts/state.sh has-today; then
+            echo "Today's snapshot exists; catch-up run has nothing to do."
+            run=false
+          fi
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+
+  pipeline:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write  # state snapshots are release assets (D10)
+    outputs:
+      report_code: ${{ steps.report.outputs.code }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SLA_DB_PATH: data/warehouse.db
+      SODA_APP_TOKEN: ${{ secrets.SODA_APP_TOKEN }}
+      BOOTSTRAP: ${{ inputs.bootstrap && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: make setup
+
+      - name: Restore state
+        id: restore
+        timeout-minutes: 15
+        run: .github/scripts/state.sh restore
+
+      - name: Backfill
+        id: backfill
+        if: inputs.backfill_start != '' || inputs.backfill_end != ''
+        timeout-minutes: 75  # leaves time to save state; slices resume next time (R4-6)
+        env:
+          START: ${{ inputs.backfill_start }}
+          END: ${{ inputs.backfill_end }}
+        run: python -m sla_watch.cli backfill --start "$START" --end "$END"
+
+      - name: Extract-load
+        id: extract
+        timeout-minutes: 30
+        run: python -m sla_watch.cli extract-load
+
+      - name: Transform
+        id: transform
+        timeout-minutes: 15
+        run: python -m sla_watch.cli transform
+
+      - name: Data-quality check
+        id: check
+        timeout-minutes: 10
+        run: python -m sla_watch.cli check
+
+      # From here on steps also run after a failure above, as long as state was restored:
+      # a failed check must still publish a stale site and keep its evidence (D30, D36).
+      - name: Previous site (stored in the warehouse, D40)
+        id: previous
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        run: |
+          code=0
+          python -m sla_watch.cli state export-site --out prev || code=$?
+          if [ "$code" -eq 4 ]; then
+            echo "No stored site yet."
+          elif [ "$code" -ne 0 ]; then
+            exit "$code"
+          fi
+
+      - name: Report
+        id: report
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        run: |
+          args=(report --out site --save-site)
+          if [ -d prev ]; then args+=(--previous prev); fi
+          if [ "$BOOTSTRAP" = true ]; then args+=(--bootstrap); fi
+          code=0
+          python -m sla_watch.cli "${args[@]}" || code=$?
+          echo "code=$code" >>"$GITHUB_OUTPUT"
+          echo "report exit code: $code (0 published, 3 stale, 2 refused)"
+
+      - name: Upload site for Pages
+        if: ${{ !cancelled() && (steps.report.outputs.code == '0' || steps.report.outputs.code == '3') }}
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+      - name: Keep landing batches (14 days, D12)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: landing-${{ github.run_id }}
+          path: data/landing/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Save state
+        id: save
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        timeout-minutes: 20
+        run: .github/scripts/state.sh save
+
+      - name: Verdict
+        if: ${{ !cancelled() }}
+        env:
+          RESTORE: ${{ steps.restore.outcome }}
+          BACKFILL: ${{ steps.backfill.outcome }}
+          EXTRACT: ${{ steps.extract.outcome }}
+          TRANSFORM: ${{ steps.transform.outcome }}
+          CHECK: ${{ steps.check.outcome }}
+          REPORT: ${{ steps.report.outputs.code }}
+          SAVE: ${{ steps.save.outcome }}
+        run: |
+          {
+            echo "### Pipeline verdict"
+            echo "| step | outcome |"
+            echo "|---|---|"
+            for s in RESTORE BACKFILL EXTRACT TRANSFORM CHECK SAVE; do
+              echo "| ${s,,} | ${!s:-n/a} |"
+            done
+            echo "| report exit | ${REPORT:-n/a} |"
+          } >>"$GITHUB_STEP_SUMMARY"
+          ok=true
+          for s in RESTORE EXTRACT TRANSFORM CHECK SAVE; do
+            [ "${!s}" = success ] || ok=false
+          done
+          case "$BACKFILL" in success | skipped | "") ;; *) ok=false ;; esac
+          # Stale (3) is red too: readers see an old report (D36).
+          [ "$REPORT" = 0 ] || ok=false
+          $ok || { echo "::error::pipeline did not publish a fresh report"; exit 1; }
+
+  deploy:
+    needs: pipeline
+    if: ${{ !cancelled() && (needs.pipeline.outputs.report_code == '0' || needs.pipeline.outputs.report_code == '3') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

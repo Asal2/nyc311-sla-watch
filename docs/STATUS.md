@@ -1,10 +1,9 @@
 # Status
 
-**Next action:** M3b — daily scheduled workflow (cron 06:17 UTC): restore state from the
-newest release asset → extract-load → transform → check → `report --previous <live Pages
-site>` (`if: always()`, deploy on exit 0 or 3, D36) → upload state as a new release asset
-(also when `check` fails, D30); first deploy with `--bootstrap`; backfill workflow; Node 24
-action versions. Asal must enable Pages (Source: GitHub Actions) — ask when M3b is ready.
+**Next action:** M3b live bring-up — waits on Asal enabling Pages (Settings → Pages →
+Source: GitHub Actions). Then dispatch `pipeline.yml` with `bootstrap=true` once, confirm
+the snapshot pair in release `state` and the live site, and watch 3 consecutive scheduled
+days (criterion 6). Meanwhile: M4 investigator.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -14,7 +13,7 @@ action versions. Asal must enable Pages (Source: GitHub Actions) — ask when M3
 | M2b degradation mart | done; pushed 2026-12-07, CI green | 4 (partial) | `tests/unit/test_transform_rules.py`, `tests/integration/test_degradation_flow.py` |
 | M2c DQ suite (`check`), source count at extract | done 2026-12-07 | 4 (check fails on injected bad batch) | `tests/unit/test_dq_rules.py`, `tests/integration/test_dq_flow.py` |
 | M3a `report`: HTML + CSVs + status.json, DQ gate, stale mode | done 2026-12-08 | 4 (report not republished, stale banner), 6 (lag fields) | `tests/unit/test_report_helpers.py`, `tests/integration/test_report_flow.py` |
-| M3b Pages, scheduled pipeline, release-asset state, backfill workflow | todo | 3, 6 | — |
+| M3b Pages, scheduled pipeline, release-asset state, backfill workflow | built 2026-12-08; live bring-up waits on Pages | 3, 6 | `tests/unit/test_state_names.py`, `tests/integration/test_state_flow.py`, `pipeline.yml` |
 | M4 investigator | todo | 4 | — |
 | M5 delete reconciliation, README, fresh-checkout verification | todo | 7 | — |
 
@@ -60,5 +59,20 @@ action versions. Asal must enable Pages (Source: GitHub Actions) — ask when M3
   previous site, no `--bootstrap`). Plan: [plan-m3a-report.md](plan-m3a-report.md); D31–D38.
 - `report.json` in the site is the render input for the next stale run; keep it deployed.
 
+## M3b notes
+- `pipeline.yml`: gate (main only; 12:47 catch-up is a no-op if today's snapshot exists)
+  → pipeline (restore → [backfill] → extract-load → transform → check → export stored
+  site → report `--save-site` → upload Pages artifact → save state → Verdict) → deploy
+  (report exit 0/3). Plan: [plan-m3b-pipeline.md](plan-m3b-pipeline.md); D39–D47.
+- First run: dispatch with `bootstrap=true` (creates release `state`; refused once any
+  snapshot exists). Backfill: dispatch with `backfill_start`/`backfill_end` (≤ 400 days).
+- Corrupt newest snapshot → run fails loudly (D44): delete that pair from release `state`
+  and rerun.
+- State logic is offline-tested; `state.sh` was exercised against a fake `gh` (missing
+  release, bootstrap, refused empty pack, 7 save cycles pruned to 5, race guard, tampered
+  snapshot).
+
 ## Known risks / open questions
+- Pages not yet enabled (Asal); until then the deploy job fails while state still saves.
+- Row retention beyond the window and cron keepalive deferred to M5 (D47).
 - `SODA_APP_TOKEN` repository secret not yet set (optional; needed before daily schedule).

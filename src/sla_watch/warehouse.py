@@ -87,6 +87,13 @@ CREATE TABLE IF NOT EXISTS dq_results (
     details_json    TEXT NOT NULL,   -- evidence for the investigator (M4)
     PRIMARY KEY (run_id, check_id)
 );
+
+-- The last site `report` produced (publish or stale). The next run re-renders from it
+-- when the gate is closed, so no fetch from the live Pages CDN is needed (D40).
+CREATE TABLE IF NOT EXISTS published_site (
+    name    TEXT PRIMARY KEY,
+    content BLOB NOT NULL
+);
 """
 
 _CONTENT_COLS = [

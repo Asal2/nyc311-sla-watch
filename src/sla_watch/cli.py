@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from sla_watch import dq, log, pipeline, report, transform, warehouse
+from sla_watch import dq, log, pipeline, report, state, transform, warehouse
 from sla_watch.config import Config
 from sla_watch.model import SOQL_SELECT
 from sla_watch.soda import SodaClient
@@ -44,13 +44,34 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--previous", type=Path, default=None, help="currently published site")
     rp.add_argument("--bootstrap", action="store_true", help="allow a placeholder first deploy")
     rp.add_argument("--as-of", type=datetime.fromisoformat, default=None, help="UTC; default now")
+    rp.add_argument(
+        "--save-site", action="store_true", help="store the written site in the DB (D40)"
+    )
     sub.add_parser("status", help="print warehouse counts and watermark as JSON")
+    st = sub.add_parser("state", help="snapshot handling for release-asset state")
+    ss = st.add_subparsers(dest="state_cmd", required=True)
+    sp = ss.add_parser("pack", help="verify + snapshot SLA_DB_PATH into DIR")
+    sp.add_argument("--out", type=Path, required=True)
+    sr = ss.add_parser("restore", help="verify a snapshot and install it at SLA_DB_PATH")
+    sr.add_argument("--gz", type=Path, required=True)
+    sr.add_argument("--sha", type=Path, required=True)
+    sk = ss.add_parser("pick", help="asset names on stdin -> JSON {newest, delete}")
+    sk.add_argument("--keep", type=int, default=state.DEFAULT_KEEP)
+    sk.add_argument("--protect", default=None, help="never delete this snapshot")
+    se = ss.add_parser("export-site", help="write the stored site to DIR; exit 4 if none")
+    se.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
     log.configure()
     cfg = Config.from_env()
     run_id = uuid.uuid4().hex[:12]
     log.bind(run_id=run_id, step=args.cmd)
+    if args.cmd == "state" and args.state_cmd in ("pick", "restore"):
+        return _state_offline(args, cfg)  # must not create/open the DB first
+    if args.cmd == "backfill":
+        err = _backfill_range_error(args.start, args.end)
+        if err:
+            parser.error(err)
     conn = warehouse.connect(cfg.db_path)
 
     as_of = getattr(args, "as_of", None) or datetime.now(UTC)
@@ -75,7 +96,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "check":
         return _check(conn, as_of)
     elif args.cmd == "report":
-        return _report(conn, args.out, as_of, args.previous, args.bootstrap)
+        return _report(conn, args.out, as_of, args.previous, args.bootstrap, args.save_site)
+    elif args.cmd == "state":
+        return _state_db(args, cfg, conn, run_id)
     elif args.cmd == "status":
         wm = warehouse.get_watermark(conn)
         out = {
@@ -87,6 +110,62 @@ def main(argv: list[str] | None = None) -> int:
         }
         json.dump(out, sys.stdout, indent=2)
         sys.stdout.write("\n")
+    return 0
+
+
+MAX_BACKFILL_DAYS = 400  # C4-1: bounds SODA load and state size
+
+
+def _backfill_range_error(start: date, end: date) -> str | None:
+    if end <= start:
+        return "--end must be after --start"
+    if (end - start).days > MAX_BACKFILL_DAYS:
+        return f"backfill range is limited to {MAX_BACKFILL_DAYS} days"
+    return None
+
+
+def _state_offline(args: argparse.Namespace, cfg: Config) -> int:
+    logger = log.get("sla_watch.state")
+    if args.state_cmd == "pick":
+        names = [line.strip() for line in sys.stdin if line.strip()]
+        out = {
+            "newest": state.newest(names),
+            "delete": state.prune(names, keep=args.keep, protect=args.protect),
+        }
+        json.dump(out, sys.stdout)
+        sys.stdout.write("\n")
+        return 0
+    try:
+        checksum = state.restore(args.gz, args.sha, cfg.db_path)
+    except state.StateError as exc:
+        log.event(logger, "state_restore_failed", error=str(exc), asset=args.gz.name)
+        return 1
+    log.event(logger, "state_restored", asset=args.gz.name, checksum=checksum)
+    return 0
+
+
+def _state_db(args: argparse.Namespace, cfg: Config, conn: sqlite3.Connection, run_id: str) -> int:
+    logger = log.get("sla_watch.state")
+    if args.state_cmd == "export-site":
+        n = state.export_site(conn, args.out)
+        log.event(logger, "site_exported", files=n)
+        return 0 if n else 4
+    conn.close()  # pack reads the file through its own connections
+    name = state.asset_name(datetime.now(UTC), run_id)
+    try:
+        res = state.pack(cfg.db_path, args.out, name)
+    except state.StateError as exc:
+        log.event(logger, "state_pack_failed", error=str(exc))
+        return 1
+    log.event(
+        logger,
+        "state_packed",
+        asset=name,
+        raw_bytes=res.raw_bytes,
+        gz_bytes=res.gz_bytes,
+        checksum=res.checksum,
+    )
+    print(name)
     return 0
 
 
@@ -115,7 +194,12 @@ def _check(conn: sqlite3.Connection, as_of: datetime) -> int:
 
 
 def _report(
-    conn: sqlite3.Connection, out: Path, as_of: datetime, previous: Path | None, bootstrap: bool
+    conn: sqlite3.Connection,
+    out: Path,
+    as_of: datetime,
+    previous: Path | None,
+    bootstrap: bool,
+    save_site: bool = False,
 ) -> int:
     logger = log.get("sla_watch.report")
     try:
@@ -133,6 +217,8 @@ def _report(
         pipeline_lag_hours=status["pipeline_lag_hours"],
         bytes=sizes,
     )
+    if save_site:
+        state.save_site(conn, out)
     return code
 
 

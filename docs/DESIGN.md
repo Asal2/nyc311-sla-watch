@@ -99,7 +99,7 @@ SODA API ─┼▶ extract (keyset (:updated_at,:id), retries) ─▶ batch JSON
           │        ▼                               ▼                                          │
           │   report → Pages              evidence bundle → investigator → GitHub issue       │
           │        │                                                                          │
-          │        ▼  state-<run_id>.db.gz + .sha256 → release "state" (keep 7)              │
+          │        ▼  state-<stamp>-<run>.db.gz + .sha256 → release "state" (keep 5)          │
           └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -113,7 +113,8 @@ SODA API ─┼▶ extract (keyset (:updated_at,:id), retries) ─▶ batch JSON
   make that idempotent.
 - **State:** each run downloads the newest valid `state-*.db.gz` (sha256 +
   `PRAGMA integrity_check`). Missing/corrupt state **fails loudly** unless
-  `--bootstrap`, which rebuilds via backfill. Uploads use new unique names (no
+  `bootstrap` (empty warehouse + normal incremental run; refused once any snapshot
+  exists, D41). Uploads use new unique names (no
   delete-then-upload window); before upload the run verifies the newest asset is still
   the one it started from. Schedule and backfill share one `concurrency` group
   (`cancel-in-progress: false`).

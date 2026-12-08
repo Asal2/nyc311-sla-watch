@@ -25,8 +25,8 @@ jobs:
       SODA_APP_TOKEN: ${{ secrets.SODA_APP_TOKEN }}
       SLA_DB_PATH: data/warehouse.db
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: pip
@@ -57,7 +57,7 @@ jobs:
           rows = [dict(r) for r in c.execute("SELECT * FROM raw_requests ORDER BY unique_key LIMIT 25")]
           json.dump(rows, open("sample_rows.json", "w"), indent=1)
           EOF
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: live-smoke-${{ github.run_id }}
           path: |
