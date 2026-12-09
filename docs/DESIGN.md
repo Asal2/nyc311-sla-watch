@@ -52,7 +52,7 @@ flagged with a minimum cohort size (default 30). `community_board` values such a
 4. Static report (HTML + CSV + `status.json` with `last_updated`, source lag and
    pipeline lag) on GitHub Pages.
 5. Failure investigator: deterministic evidence bundle + rule-based hypotheses →
-   one GitHub issue per failing check (comments on repeats); optional LLM summary.
+   one GitHub issue per warning/failing check (comments on repeats) (D51–D57).
 6. CI (ruff, mypy, unit, integration) + scheduled pipeline + backfill workflows.
 
 ## 5. Milestones
@@ -61,7 +61,7 @@ flagged with a minimum cohort size (default 30). `community_board` values such a
 - **M1** Extract (keyset, retrying) + idempotent load + state table; integration tests.
 - **M2** Transforms (full rebuild), close-quality flags, cohort metrics, DQ suite, quarantine.
 - **M3** Report + Pages + scheduled workflow + release-asset state + backfill workflow.
-- **M4** Investigator (evidence bundle, rule-based hypotheses, idempotent issues, optional LLM).
+- **M4** Investigator (evidence bundle, rule-based hypotheses, one issue per check; LLM cut, D57).
 - **M5** Delete reconciliation, README, diagram, example output, fresh-checkout verification.
 
 Progress and the next action live in [STATUS.md](STATUS.md) so any session can resume.
@@ -137,11 +137,14 @@ SODA API ─┼▶ extract (keyset (:updated_at,:id), retries) ─▶ batch JSON
 
 ### Agentic AI
 
-The investigator turns a failed check into an engineer-ready issue: evidence bundle
-(check, metric vs baseline, top contributing agencies/types, sample rows, last batch
-manifests) + rule-based hypotheses (near-zero volume → source outage; missing/new
-columns → schema change; one agency > N× baseline → genuine spike). An optional LLM
-rewrite uses any OpenAI-compatible endpoint via `LLM_BASE_URL`/`LLM_API_KEY`; it has a
-30s timeout and falls back to the template. No criterion depends on it. The scheduled
-Claude runner also reads open investigator issues and posts a diagnosis comment,
-using the existing subscription ($0 extra).
+The investigator turns a warning or failing check into an engineer-ready issue
+(`sla-watch investigate`, read-only, after state is saved). Evidence bundle: the stored
+check details plus, for `bad_close_rate`, a drill-down of the agency's rise by
+close-quality flag, complaint type and both, as rate contributions in percentage points
+with the rise recomputed as a guard. Rule-based hypotheses: one flag/type explains most
+of the rise → process change; one quarantine reason dominates → schema/format change;
+volume < 10 % → source outage. A separate least-privilege `issues` job opens one issue
+per check or comments on the open one. Source text is sanitised before it reaches
+Markdown (public repo). The optional LLM rewrite was cut (D57): the scheduled Claude
+runner reads open `dq-investigator` issues and adds a diagnosis comment, using the
+existing subscription ($0 extra).

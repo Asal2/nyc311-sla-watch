@@ -1,10 +1,9 @@
 # Status
 
-**Next action:** M4 investigator. M3c is live-verified: the 90-day bootstrap loaded
-987,750 rows in 13 slices and the next incremental run succeeded (runs 48198729934,
-48200412556). The first target for the investigator is the live `bad_close_rate` warn
-(31.15). Pages deploy still waits on Asal (Gmail 1a25706f36d3da9b); after it is enabled the
-next scheduled run publishes the site.
+**Next action:** live-verify M4 on the next pipeline run: the investigator should explain
+the live `bad_close_rate` warn (+31.15 pp on 2026-12-09 UTC) in an issue labelled
+`dq-investigator`; then the runner adds a diagnosis comment. Pages deploy still waits on
+Asal (Gmail 1a25706f36d3da9b). After that: M5.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -16,7 +15,7 @@ next scheduled run publishes the site.
 | M3a `report`: HTML + CSVs + status.json, DQ gate, stale mode | done 2026-12-08 | 4 (report not republished, stale banner), 6 (lag fields) | `tests/unit/test_report_helpers.py`, `tests/integration/test_report_flow.py` |
 | M3b Pages, scheduled pipeline, release-asset state, backfill workflow | pipeline live 2026-12-09 UTC (bootstrap + incremental green); deploy waits on Pages | 3, 6 | `tests/unit/test_state_names.py`, `tests/integration/test_state_flow.py`, `pipeline.yml` |
 | M3c sliced extract (7-day slices, watermark after all slices) | done; live-verified 2026-12-09 UTC | 1, 3 (live window) | `tests/unit/test_model_and_helpers.py`, `tests/integration/test_extract_load_flow.py` |
-| M4 investigator | todo | 4 | — |
+| M4 investigator: evidence bundle, 3 rules, issues job | built 2026-12-09; live run pending | 4 (bundle + issue body) | `tests/unit/test_investigate_rules.py`, `tests/integration/test_investigate_flow.py` |
 | M5 delete reconciliation, README, fresh-checkout verification | todo | 7 | — |
 
 ## Live verification log
@@ -95,6 +94,19 @@ next scheduled run publishes the site.
   [plan-m3c-sliced-extract.md](plan-m3c-sliced-extract.md); D48–D50.
 - Watermark = `max(old, min(max key read, run start))` after all slices; a failed run
   leaves it unchanged and the rerun re-reads every slice (idempotent).
+
+## M4 notes
+- `sla-watch investigate --out DIR [--run-id ID]` (read-only; exit 0, or 1 if the DB is
+  unreadable) writes `investigation.json` and `issue-<check>.md` (line 1 title, body
+  starts with `<!-- sla-watch check=<id> -->`). Plan:
+  [plan-m4-investigator.md](plan-m4-investigator.md); D51–D57.
+- Pipeline: runs after Save state only when `check` ran; uploads artifact
+  `investigation`; job `issues` (only `issues: write`) runs `.github/scripts/issues.sh`.
+  Issues are closed by hand or by the runner after diagnosis; a new run comments on the
+  open one.
+- `issues.sh` was exercised against a fake `gh`: comment on the lowest matching open bot
+  issue, PRs and non-first-line markers ignored, create otherwise, a failed listing or a
+  bad marker aborts before any post.
 
 ## Known risks / open questions
 - Pages not yet enabled (Asal); until then the deploy job fails while state still saves.

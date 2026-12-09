@@ -3,6 +3,8 @@ name: pipeline
 # Daily: restore state -> extract-load -> transform -> check -> report -> save state,
 # then deploy the site to GitHub Pages. Backfills are manual runs of the same pipeline.
 # Step outcomes and what they mean: docs/plan-m3b-pipeline.md (as built: D39-D47).
+# A warning or failing check is investigated after state is saved, and the `issues` job
+# opens or comments on a GitHub issue for it (docs/plan-m4-investigator.md, D51-D57).
 on:
   schedule:
     - cron: "17 6 * * *"   # daily run (D18)
@@ -69,6 +71,7 @@ jobs:
       contents: write  # state snapshots are release assets (D10)
     outputs:
       report_code: ${{ steps.report.outputs.code }}
+      investigated: ${{ steps.investigate.outcome }}
     env:
       GH_TOKEN: ${{ github.token }}
       SLA_DB_PATH: data/warehouse.db
@@ -159,6 +162,23 @@ jobs:
         timeout-minutes: 20
         run: .github/scripts/state.sh save
 
+      # Read-only; only when `check` actually ran (D51). Never affects the verdict.
+      - name: Investigate warnings and failures
+        id: investigate
+        if: ${{ !cancelled() && (steps.check.outcome == 'success' || steps.check.outcome == 'failure') }}
+        timeout-minutes: 10
+        env:
+          CHECKED_RUN_ID: ${{ steps.check.outputs.checked_run_id }}
+        run: python -m sla_watch.cli investigate --out investigation --run-id "$CHECKED_RUN_ID"
+
+      - name: Keep investigation for the issues job
+        if: ${{ !cancelled() && steps.investigate.outcome == 'success' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: investigation
+          path: investigation/
+          retention-days: 14
+
       - name: Verdict
         if: ${{ !cancelled() }}
         env:
@@ -187,6 +207,25 @@ jobs:
           # Stale (3) is red too: readers see an old report (D36).
           [ "$REPORT" = 0 ] || ok=false
           $ok || { echo "::error::pipeline did not publish a fresh report"; exit 1; }
+
+  issues:
+    needs: pipeline
+    if: ${{ !cancelled() && needs.pipeline.outputs.investigated == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write  # the only job that can write issues; it never reads source data (D52)
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: investigation
+          path: investigation
+      - name: Open or comment on investigator issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/issues.sh investigation
 
   deploy:
     needs: pipeline

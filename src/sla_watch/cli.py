@@ -11,7 +11,7 @@ import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from sla_watch import dq, log, pipeline, report, state, transform, warehouse
+from sla_watch import dq, investigate, log, pipeline, report, state, transform, warehouse
 from sla_watch.config import Config
 from sla_watch.model import SOQL_SELECT
 from sla_watch.soda import SodaClient
@@ -47,6 +47,9 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument(
         "--save-site", action="store_true", help="store the written site in the DB (D40)"
     )
+    iv = sub.add_parser("investigate", help="evidence + hypotheses + issue bodies (read-only)")
+    iv.add_argument("--out", type=Path, required=True)
+    iv.add_argument("--run-id", default=None, help="checked run; default the latest checked")
     sub.add_parser("status", help="print warehouse counts and watermark as JSON")
     st = sub.add_parser("state", help="snapshot handling for release-asset state")
     ss = st.add_subparsers(dest="state_cmd", required=True)
@@ -68,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     log.bind(run_id=run_id, step=args.cmd)
     if args.cmd == "state" and args.state_cmd in ("pick", "restore"):
         return _state_offline(args, cfg)  # must not create/open the DB first
+    if args.cmd == "investigate":
+        return _investigate(cfg, args.out, args.run_id)  # read-only, no connect() (D51)
     if args.cmd == "backfill":
         err = _backfill_range_error(args.start, args.end)
         if err:
@@ -188,9 +193,43 @@ def _check(conn: sqlite3.Connection, as_of: datetime) -> int:
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as fh:
             fh.write(dq.markdown_summary(run_id, results))
+    output_path = os.environ.get("GITHUB_OUTPUT")
+    if output_path and run_id is not None:
+        with open(output_path, "a", encoding="utf-8") as fh:
+            fh.write(f"checked_run_id={run_id}\n")
     blocked = dq.blocking(results)
     log.event(logger, "dq_done", blocked=blocked, checked_run_id=run_id)
     return 1 if blocked else 0
+
+
+def _investigate(cfg: Config, out: Path, run_id: str | None) -> int:
+    """Never changes the pipeline verdict: 0 unless the DB cannot be read (D51)."""
+    logger = log.get("sla_watch.investigate")
+    try:
+        conn = investigate.open_readonly(cfg.db_path)
+        run_id = run_id or investigate.latest_checked_run(conn)
+        findings = investigate.investigate(conn, run_id) if run_id else []
+    except (OSError, sqlite3.Error) as exc:
+        log.event(logger, "investigate_failed", error=f"{type(exc).__name__}: {exc}"[:300])
+        return 1
+    files = investigate.write(out, run_id, findings)
+    # Only our own ids and counts go to stdout/logs; source text stays in the files (D55).
+    log.event(
+        logger,
+        "investigate_done",
+        checked_run_id=run_id,
+        findings={f.check_id: f.status for f in findings},
+        hypotheses=sum(len(f.hypotheses) for f in findings),
+        issue_files=[p.name for p in files],
+    )
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as fh:
+            fh.write(
+                f"\nInvestigator: {len(files)} issue bodies for run `{run_id}` "
+                "(artifact `investigation`).\n"
+            )
+    return 0
 
 
 def _report(
