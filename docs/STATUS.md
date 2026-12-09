@@ -1,9 +1,11 @@
 # Status
 
-**Next action:** live-verify M4 on the next pipeline run: the investigator should explain
-the live `bad_close_rate` warn (+31.15 pp on 2026-12-09 UTC) in an issue labelled
-`dq-investigator`; then the runner adds a diagnosis comment. Pages deploy still waits on
-Asal (Gmail 1a25706f36d3da9b). After that: M5.
+**Next action:** M5 (delete reconciliation, retention, README, fresh-checkout
+verification). M4 is live: run 48255129544 opened issues #1–#3 (see the live log and the
+diagnosis below). Watch whether the source refresh resumes (freshness/volume) and
+whether the DOB `instant_close` rise persists once it does. Pages deploy still waits on
+Asal (Gmail 1a25706f36d3da9b). The 06:17 UTC schedule did not fire on 2026-12-09
+(checked 07:48 UTC); confirm the 12:47 catch-up or the next day's run.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -15,7 +17,7 @@ Asal (Gmail 1a25706f36d3da9b). After that: M5.
 | M3a `report`: HTML + CSVs + status.json, DQ gate, stale mode | done 2026-12-08 | 4 (report not republished, stale banner), 6 (lag fields) | `tests/unit/test_report_helpers.py`, `tests/integration/test_report_flow.py` |
 | M3b Pages, scheduled pipeline, release-asset state, backfill workflow | pipeline live 2026-12-09 UTC (bootstrap + incremental green); deploy waits on Pages | 3, 6 | `tests/unit/test_state_names.py`, `tests/integration/test_state_flow.py`, `pipeline.yml` |
 | M3c sliced extract (7-day slices, watermark after all slices) | done; live-verified 2026-12-09 UTC | 1, 3 (live window) | `tests/unit/test_model_and_helpers.py`, `tests/integration/test_extract_load_flow.py` |
-| M4 investigator: evidence bundle, 3 rules, issues job | built 2026-12-09; live run pending | 4 (bundle + issue body) | `tests/unit/test_investigate_rules.py`, `tests/integration/test_investigate_flow.py` |
+| M4 investigator: evidence bundle, 3 rules, issues job | done; live-verified 2026-12-09 (issues #1–#3) | 4 (bundle + issue body) | `tests/unit/test_investigate_rules.py`, `tests/integration/test_investigate_flow.py` |
 | M5 delete reconciliation, README, fresh-checkout verification | todo | 7 | — |
 
 ## Live verification log
@@ -46,6 +48,27 @@ Asal (Gmail 1a25706f36d3da9b). After that: M5.
 - 2026-12-09 UTC run 48200412556 (pipeline, incremental on the restored snapshot): 13
   slices in ~63 s, 1 retry; 117,518 re-read, all unchanged; watermark unchanged (no new
   source refresh yet); all checks as above; report exit 0; deploy 404.
+
+- 2026-12-09 UTC run 48255129544 (pipeline, dispatch, 1f2efa4): incremental 117,472
+  re-read, all unchanged, watermark unchanged (2026-12-08T02:35:51Z: no source refresh
+  since). Checks: freshness warn (29.28 h), volume warn (0.033: 2026-12-07 has 415 rows vs
+  a ~12k weekday median), bad_close_rate warn (32.38), rest pass; report exit 0; state
+  saved; investigator wrote 3 bodies and job `issues` opened #1 bad_close_rate, #2
+  freshness, #3 volume; deploy 404 (Pages not enabled). `dq_check` logs now carry
+  `severity` and `level: INFO`.
+
+### Runner diagnosis 2026-12-09 (issues #1–#3)
+- #2/#3: the source stopped refreshing after 2026-12-08 02:35 UTC and the latest days are
+  only partly published. This is upstream (no rows fail to land: completeness passes).
+  The pipeline behaves as designed: it warns, keeps publishing, and the watermark stays.
+- #1: DOB only. `instant_close` explains 100 % of the +32.38 pp rise (recent 1,252 of
+  1,508 rows vs ~51 % in the 28-day baseline). It is spread over types: General
+  Construction/Plumbing 40 %, Building/Use 22 %, ERT 8 %, so no single-type rule fired.
+  This looks like a DOB process change (complaints closed on intake/referral), not a
+  pipeline defect. Partial publishing may exaggerate it, because the rows that arrive
+  first skew to instant closes. Re-assess after the source catches up; close the issue
+  if the share stays high and stable (then it is the new normal and the baseline adapts
+  in 4 weeks).
 
 ## M2a notes
 - Ambiguous fall-back hour (01:00-01:59 on the first Sunday of November): read as the

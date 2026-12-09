@@ -146,5 +146,5 @@ of the rise → process change; one quarantine reason dominates → schema/forma
 volume < 10 % → source outage. A separate least-privilege `issues` job opens one issue
 per check or comments on the open one. Source text is sanitised before it reaches
 Markdown (public repo). The optional LLM rewrite was cut (D57): the scheduled Claude
-runner reads open `dq-investigator` issues and adds a diagnosis comment, using the
-existing subscription ($0 extra).
+runner reads open `dq-investigator` issues and reports a diagnosis in STATUS.md and
+its email, using the existing subscription ($0 extra).
