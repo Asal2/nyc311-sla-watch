@@ -89,7 +89,7 @@ Progress and the next action live in [STATUS.md](STATUS.md) so any session can r
 SODA API ─┼▶ extract (keyset (:updated_at,:id), retries) ─▶ batch JSONL + manifest (artifact) │
           │        │                                                                          │
           │        ▼  validate (pydantic) ── bad rows ──▶ quarantine                          │
-          │  SQLite raw_requests  ◀── UPSERT newer-wins + row hash; watermark in SAME txn     │
+          │  SQLite raw_requests  ◀── UPSERT newer-wins + row hash; watermark after all slices│
           │        │                                                                          │
           │        ▼  transform: full rebuild in one txn                                      │
           │  fct_requests (close_quality, UTC durations) ─▶ mart_closure_weekly ─▶ degradation│
@@ -107,10 +107,14 @@ SODA API ─┼▶ extract (keyset (:updated_at,:id), retries) ─▶ batch JSON
 
 - **HTTP:** connect 10s / read 60s timeouts; full-jitter exponential backoff; honours
   `Retry-After`; 6 attempts; non-retryable 4xx fail fast.
-- **Crash recovery:** the watermark `(updated_at, id)` lives only in `pipeline_state`
-  and is advanced in the same transaction as the upsert, to the max value actually
-  loaded. Re-runs re-read from the watermark minus a configurable overlap (2h); upserts
-  make that idempotent.
+- **Slicing (D48):** every extract reads 7-day `created_date` slices (SODA sorts the whole
+  match before page 1 and times out past ~14 days); the incremental's last slice is
+  open-ended. Each page upserts in its own transaction.
+- **Crash recovery (D49):** the watermark `(updated_at, id)` lives only in `pipeline_state`
+  and moves only after every slice succeeded, to `max(old, min(max key read, run start))`,
+  in the same transaction that marks the batch succeeded. A failed run leaves it unchanged;
+  re-runs re-read from the watermark minus a configurable overlap (2h); upserts make that
+  idempotent.
 - **State:** each run downloads the newest valid `state-*.db.gz` (sha256 +
   `PRAGMA integrity_check`). Missing/corrupt state **fails loudly** unless
   `bootstrap` (empty warehouse + normal incremental run; refused once any snapshot
@@ -118,7 +122,7 @@ SODA API ─┼▶ extract (keyset (:updated_at,:id), retries) ─▶ batch JSON
   delete-then-upload window); before upload the run verifies the newest asset is still
   the one it started from. Schedule and backfill share one `concurrency` group
   (`cancel-in-progress: false`).
-- **Backfill:** sliced by month of `created_date`, each slice its own transaction and
+- **Backfill:** sliced into 7-day `created_date` ranges (D48), each slice its own batch and
   resumable; uses the same upsert path; never moves the incremental watermark.
 - **Deletes:** weekly `reconcile-deletes` pulls `unique_key`s for the window and
   soft-deletes rows missing at source (count logged; warn if > 0.5%).

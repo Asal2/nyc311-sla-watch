@@ -1,13 +1,9 @@
 # Status
 
-**Next action:** M3c — sliced extract. Live runs on 2026-12-08 showed SODA cannot
-serve the first page of a 90- or 45-day window (60s read timeouts + 503s), while 14 days
-works (141,976 rows). Each bulk refresh re-touches ~64% of rows (90,444 of 141,976 re-read
-on the 14-day rerun), so the daily incremental over 90 days would hit the same wall.
-Plan → review → build: split `extract-load` (bootstrap and incremental) into created_date
-slices of ≤ 14 days sharing one keyset start; advance the watermark only after every
-slice succeeds, to a value that keeps D2's invariant (e.g. min of per-slice max keys),
-resumable per slice. Then bootstrap again. Pages: waiting on Asal (Gmail 1a25706f36d3da9b).
+**Next action:** M3c built (7-day `created_date` slices, watermark after all slices,
+D48–D50). Dispatch `pipeline.yml` with `bootstrap=true` on main and check the
+`slice_done` timings; on success run once more without bootstrap to prove the daily
+incremental. Pages deploy still waits on Asal (Gmail 1a25706f36d3da9b). Then M4.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -18,6 +14,7 @@ resumable per slice. Then bootstrap again. Pages: waiting on Asal (Gmail 1a25706
 | M2c DQ suite (`check`), source count at extract | done 2026-12-07 | 4 (check fails on injected bad batch) | `tests/unit/test_dq_rules.py`, `tests/integration/test_dq_flow.py` |
 | M3a `report`: HTML + CSVs + status.json, DQ gate, stale mode | done 2026-12-08 | 4 (report not republished, stale banner), 6 (lag fields) | `tests/unit/test_report_helpers.py`, `tests/integration/test_report_flow.py` |
 | M3b Pages, scheduled pipeline, release-asset state, backfill workflow | built 2026-12-08; bootstrap blocked by M3c, deploy by Pages | 3, 6 | `tests/unit/test_state_names.py`, `tests/integration/test_state_flow.py`, `pipeline.yml` |
+| M3c sliced extract (7-day slices, watermark after all slices) | built 2026-12-08 | 1, 3 (live window) | `tests/unit/test_model_and_helpers.py`, `tests/integration/test_extract_load_flow.py` |
 | M4 investigator | todo | 4 | — |
 | M5 delete reconciliation, README, fresh-checkout verification | todo | 7 | — |
 
@@ -82,6 +79,13 @@ resumable per slice. Then bootstrap again. Pages: waiting on Asal (Gmail 1a25706
 - State logic is offline-tested; `state.sh` was exercised against a fake `gh` (missing
   release, bootstrap, refused empty pack, 7 save cycles pruned to 5, race guard, tampered
   snapshot).
+
+## M3c notes
+- Every extract reads `SLICE_DAYS = 7` created_date slices (13 for the 90-day window); the
+  last incremental slice is open-ended. One batch row per run. Plan:
+  [plan-m3c-sliced-extract.md](plan-m3c-sliced-extract.md); D48–D50.
+- Watermark = `max(old, min(max key read, run start))` after all slices; a failed run
+  leaves it unchanged and the rerun re-reads every slice (idempotent).
 
 ## Known risks / open questions
 - Pages not yet enabled (Asal); until then the deploy job fails while state still saves.

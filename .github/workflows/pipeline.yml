@@ -64,7 +64,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 210  # restore 15 + backfill 75 + extract 60 + transform/check 25 + report/save ~35 (D50)
     permissions:
       contents: write  # state snapshots are release assets (D10)
     outputs:
@@ -99,7 +99,7 @@ jobs:
 
       - name: Extract-load
         id: extract
-        timeout-minutes: 30
+        timeout-minutes: 60  # 13 slices; one bad page can cost ~10 min of retries (C5-5)
         run: python -m sla_watch.cli extract-load
 
       - name: Transform

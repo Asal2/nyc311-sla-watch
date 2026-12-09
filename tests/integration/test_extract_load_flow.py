@@ -59,12 +59,18 @@ def test_initial_load_exact_records(env: tuple[FakeSoda, str, Config]) -> None:
     reasons = {r["unique_key"]: r["reason"] for r in conn.execute("SELECT * FROM quarantine")}
     assert "agency" in reasons["63000007"]
     assert "created_date" in reasons["63000008"]
-    # watermark = max loaded (:updated_at, :id), set in the same transaction
+    # watermark = max loaded (:updated_at, :id), set once the whole run succeeded
     assert warehouse.get_watermark(conn) == ("2026-11-01T10:00:05.000Z", "row-aab0")
-    # one count(*) for the completeness check, then page_size=3 -> 4 keyset pages
+    # one count(*) for the completeness check, then one query series per 7-day slice:
+    # 12 empty slices (1 request each) + the open-ended last slice holding all 10 rows
+    # (page_size=3 -> 4 keyset pages). The odd created_date "not-a-date" is still read.
     pages = [p for p in fake.requests if not p["$select"].startswith("count(*)")]
-    assert len(pages) == 4
+    assert len(pages) == 12 + 4
     assert fake.requests[0]["$select"] == "count(*) AS n"
+    tail = [p for p in pages if "created_date <" not in p["$where"]]
+    assert len(tail) == 4 and all(
+        "created_date >= '2026-10-28T00:00:00'" in p["$where"] for p in tail
+    )
     assert all("$offset" not in p for p in fake.requests)
     # landing batch + manifest written with checksum
     manifest = json.loads((cfg.landing_dir / f"{res.batch_id}.manifest.json").read_text())
@@ -149,24 +155,108 @@ def test_crash_mid_run_then_rerun_recovers_exactly(
     calls = {"n": 0}
 
     def flaky(params: dict[str, str]) -> list[dict[str, Any]]:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            fake.fail_queue.append((400, {}))
+        # earlier (empty) slices succeed; the last slice serves 1 page, then fails
+        if "created_date <" not in params["$where"]:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                fake.fail_queue.append((400, {}))
         return original_query(params)
 
     fake.query = flaky  # type: ignore[method-assign]
     with pytest.raises(SodaError):
         pipeline.run_incremental(conn, client(url, cfg), cfg, "run1", NOW)
-    # first page committed atomically with its watermark; nothing partial beyond it
+    # the loaded page stays (idempotent), but the watermark only moves after a whole
+    # successful run (D49), so the rerun re-reads every slice
     assert warehouse.count(conn) == 3
-    assert warehouse.get_watermark(conn) == ("2026-11-01T10:00:02.000Z", "row-aaa3")
+    assert warehouse.get_watermark(conn) is None
     failed = conn.execute("SELECT status FROM batches").fetchone()[0]
     assert failed == "failed"
 
     fake.query = original_query  # type: ignore[method-assign]
-    pipeline.run_incremental(conn, client(url, cfg), cfg, "run2", NOW)
+    res = pipeline.run_incremental(conn, client(url, cfg), cfg, "run2", NOW)
+    assert (res.inserted, res.unchanged) == (5, 3)
     assert warehouse.count(conn) == 8
     assert warehouse.count(conn, "quarantine") == 2
+    assert warehouse.get_watermark(conn) == ("2026-11-01T10:00:05.000Z", "row-aab0")
+    statuses = [r[0] for r in conn.execute("SELECT status FROM batches ORDER BY rowid")]
+    assert statuses == ["failed", "succeeded"]
+
+
+def _row(base: dict[str, Any], key: str, created: str, updated: str) -> dict[str, Any]:
+    return dict(
+        base, unique_key=key, created_date=created, **{":updated_at": updated, ":id": f"row-{key}"}
+    )
+
+
+def test_slices_load_exact_records_and_rerun_adds_nothing(
+    env: tuple[FakeSoda, str, Config],
+) -> None:
+    fake, url, cfg = env
+    base = fake.rows[0]
+    fake.rows = [
+        _row(base, "70000001", "2026-10-15T08:00:00.000", "2026-11-02T01:00:00.000Z"),
+        _row(base, "70000002", "2026-10-15T09:00:00.000", "2026-11-02T01:00:01.000Z"),
+        _row(base, "70000003", "2026-10-22T08:00:00.000", "2026-11-02T01:00:00.000Z"),
+        _row(base, "70000004", "2026-11-01T08:00:00.000", "2026-11-02T00:59:00.000Z"),
+        _row(base, "70000005", "2026-11-02T08:00:00.000", "2026-11-02T00:59:30.500Z"),
+    ]
+    cfg20 = Config(db_path=cfg.db_path, landing_dir=cfg.landing_dir, page_size=1, window_days=20)
+    conn = warehouse.connect(cfg.db_path)
+    res = pipeline.run_incremental(conn, client(url, cfg20), cfg20, "run1", NOW)
+    assert (res.fetched, res.inserted) == (5, 5)
+    assert conn.execute("SELECT COUNT(*) FROM batches").fetchone()[0] == 1  # one batch/run
+    assert warehouse.get_watermark(conn) == ("2026-11-02T01:00:01.000Z", "row-70000002")
+    before = warehouse.content_checksum(conn)
+
+    res2 = pipeline.run_incremental(conn, client(url, cfg20), cfg20, "run2", NOW)
+    assert (res2.inserted, res2.updated, res2.unchanged) == (0, 0, 5)
+    assert warehouse.count(conn) == 5
+    assert warehouse.content_checksum(conn) == before
+    assert warehouse.get_watermark(conn) == ("2026-11-02T01:00:01.000Z", "row-70000002")
+
+
+def test_row_changed_mid_run_in_a_finished_slice_is_read_next_run(
+    env: tuple[FakeSoda, str, Config],
+) -> None:
+    """R5-1: slice 1 is read while empty; a row in it then changes before the later
+    slices finish. The watermark is capped at the run start, so the next run reads it."""
+    fake, url, cfg = env
+    base = fake.rows[0]
+    run_start = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+    late = _row(base, "71000001", "2026-10-15T08:00:00.000", "2026-11-03T12:00:30.000Z")
+    fake.rows = [_row(base, "71000002", "2026-11-02T08:00:00.000", "2026-11-03T12:01:00.000Z")]
+    original_query = fake.query
+
+    def inject(params: dict[str, str]) -> list[dict[str, Any]]:
+        out = original_query(params)
+        if "created_date >= '2026-10-28" in params["$where"] and late not in fake.rows:
+            fake.rows.append(late)  # changes after its own slice was already read
+        return out
+
+    fake.query = inject  # type: ignore[method-assign]
+    cfg20 = Config(db_path=cfg.db_path, landing_dir=cfg.landing_dir, page_size=10, window_days=20)
+    conn = warehouse.connect(cfg.db_path)
+    pipeline.run_incremental(conn, client(url, cfg20), cfg20, "run1", run_start)
+    assert warehouse.count(conn) == 1
+    # max key read (12:01:00) is later than the run start -> capped at the run start
+    assert warehouse.get_watermark(conn) == ("2026-11-03T12:00:00.000Z", "")
+
+    fake.query = original_query  # type: ignore[method-assign]
+    pipeline.run_incremental(
+        conn, client(url, cfg20), cfg20, "run2", datetime(2026, 11, 3, 13, 0, tzinfo=UTC)
+    )
+    assert warehouse.count(conn) == 2
+    assert warehouse.get_watermark(conn) == ("2026-11-03T12:01:00.000Z", "row-71000002")
+
+
+def test_watermark_never_moves_backwards(env: tuple[FakeSoda, str, Config]) -> None:
+    _, url, cfg = env
+    conn = warehouse.connect(cfg.db_path)
+    warehouse.set_watermark(conn, "2026-11-01T11:00:00.000Z", "zzz")
+    # overlap (2h) re-reads rows up to 10:00:05, all older than the stored watermark
+    pipeline.run_incremental(conn, client(url, cfg), cfg, "run1", NOW)
+    assert warehouse.count(conn) == 8
+    assert warehouse.get_watermark(conn) == ("2026-11-01T11:00:00.000Z", "zzz")
 
 
 def test_transient_errors_are_retried_in_the_real_flow(env: tuple[FakeSoda, str, Config]) -> None:
@@ -189,7 +279,7 @@ def test_backfill_is_idempotent_and_does_not_move_watermark(
         conn, client(url, cfg), cfg, "run1", date(2026, 10, 1), date(2026, 12, 1)
     )
     c1 = warehouse.content_checksum(conn)
-    assert len(first) == 2  # Oct + Nov slices
+    assert len(first) == 9  # Oct 1 .. Dec 1 in 7-day slices
     # Completed slices are skipped (resumability) ...
     assert (
         pipeline.run_backfill(

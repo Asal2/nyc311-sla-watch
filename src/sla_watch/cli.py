@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="sla-watch")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("extract-load", help="incremental extract + idempotent load")
-    bf = sub.add_parser("backfill", help="re-extract a created_date range in month slices")
+    bf = sub.add_parser("backfill", help="re-extract a created_date range in 7-day slices")
     bf.add_argument("--start", type=date.fromisoformat, required=True)
     bf.add_argument("--end", type=date.fromisoformat, required=True, help="exclusive")
     bf.add_argument("--force", action="store_true", help="redo slices already completed")

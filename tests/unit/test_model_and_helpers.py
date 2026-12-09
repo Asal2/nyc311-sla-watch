@@ -8,7 +8,7 @@ from typing import Any
 
 from sla_watch import log, warehouse
 from sla_watch.model import validate
-from sla_watch.pipeline import month_slices, window_start
+from sla_watch.pipeline import SLICE_DAYS, day_slices, incremental_wheres, window_start
 
 GOOD: dict[str, Any] = {
     ":id": "row-1",
@@ -49,13 +49,29 @@ def test_window_start_uses_new_york_local_date() -> None:
     assert window_start(now, 7) == "2026-10-26T00:00:00"
 
 
-def test_month_slices_half_open_and_cross_year() -> None:
-    assert month_slices(date(2026, 11, 15), date(2027, 2, 3)) == [
-        (date(2026, 11, 15), date(2026, 12, 1)),
-        (date(2026, 12, 1), date(2027, 1, 1)),
-        (date(2027, 1, 1), date(2027, 2, 1)),
-        (date(2027, 2, 1), date(2027, 2, 3)),
+def test_day_slices_half_open_with_partial_last_slice() -> None:
+    assert day_slices(date(2026, 12, 25), date(2027, 1, 10), 7) == [
+        (date(2026, 12, 25), date(2027, 1, 1)),
+        (date(2027, 1, 1), date(2027, 1, 8)),
+        (date(2027, 1, 8), date(2027, 1, 10)),
     ]
+    assert day_slices(date(2026, 1, 1), date(2026, 1, 1)) == []
+
+
+def test_slice_size_stays_well_under_the_live_limit() -> None:
+    # 14 days worked live only after retries; 45/90 timed out (D48).
+    assert 1 <= SLICE_DAYS <= 10
+
+
+def test_incremental_wheres_partition_the_window_with_open_ended_tail() -> None:
+    now = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)  # NY date Nov 3
+    wheres = incremental_wheres(now, 20)  # window starts Oct 14
+    assert wheres == [
+        "created_date >= '2026-10-14T00:00:00' AND created_date < '2026-10-21T00:00:00'",
+        "created_date >= '2026-10-21T00:00:00' AND created_date < '2026-10-28T00:00:00'",
+        "created_date >= '2026-10-28T00:00:00'",
+    ]
+    assert len(incremental_wheres(now, 90)) == 13
 
 
 def test_upsert_semantics_newer_wins_older_ignored() -> None:
