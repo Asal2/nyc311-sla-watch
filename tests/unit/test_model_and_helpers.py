@@ -100,3 +100,16 @@ def test_json_logs_redact_secrets() -> None:
     line = json.loads(stream.getvalue())
     assert line["app_token"] == "***"
     assert line["rows"] == 3 and line["run_id"] == "r1" and line["msg"] == "hello"
+
+
+def test_event_fields_cannot_overwrite_record_level() -> None:
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(log.JsonFormatter())
+    logger = logging.getLogger("reserved-test")
+    logger.handlers[:] = [handler]
+    logger.setLevel("INFO")
+    log.event(logger, "dq_check", level="fail", severity="warn", status="pass")
+    line = json.loads(stream.getvalue())
+    assert line["level"] == "INFO" and line["msg"] == "dq_check"
+    assert line["field_level"] == "fail" and line["severity"] == "warn"

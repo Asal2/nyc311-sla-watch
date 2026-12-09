@@ -12,6 +12,7 @@ from typing import Any
 _context: ContextVar[dict[str, Any] | None] = ContextVar("log_context", default=None)
 
 _SECRET_KEYS = {"app_token", "token", "authorization", "x-app-token"}
+_RESERVED = {"ts", "level", "logger", "msg"}
 
 
 def bind(**fields: Any) -> None:
@@ -30,7 +31,9 @@ class JsonFormatter(logging.Formatter):
         }
         extra = getattr(record, "fields", None)
         if isinstance(extra, dict):
-            payload.update(extra)
+            # An event field must never overwrite the record's own level/msg (a dq_check
+            # once logged "level": "fail" for a passing check); keep it under a prefix.
+            payload.update({(f"field_{k}" if k in _RESERVED else k): v for k, v in extra.items()})
         for key in list(payload):
             if key.lower() in _SECRET_KEYS:
                 payload[key] = "***"

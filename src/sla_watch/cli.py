@@ -177,7 +177,7 @@ def _check(conn: sqlite3.Connection, as_of: datetime) -> int:
             logger,
             "dq_check",
             check_id=r.check_id,
-            level=r.level,
+            severity=r.level,
             status=r.status,
             observed=r.observed,
             checked_run_id=run_id,
