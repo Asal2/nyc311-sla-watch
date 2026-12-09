@@ -1,7 +1,6 @@
 # Status
 
-**Next action:** live-verify `reconcile` (dispatch the pipeline; first live run of the
-grouped day-count query and `unique_key in (...)`), then M5b: README (setup, run, diagram,
+**Next action:** M5b: README (setup, run, diagram,
 example output, runbook for refusals) and fresh-checkout verification of all criteria.
 Scheduled runs have **never** fired (0 `schedule` events; 06:17 and 12:47 UTC both missed
 on 2026-12-09): asked Asal (see STATE.md); criterion 6 needs them. Pages deploy still
@@ -18,7 +17,7 @@ waits on Asal (Gmail 1a25706f36d3da9b).
 | M3b Pages, scheduled pipeline, release-asset state, backfill workflow | pipeline live 2026-12-09 UTC (bootstrap + incremental green); deploy waits on Pages | 3, 6 | `tests/unit/test_state_names.py`, `tests/integration/test_state_flow.py`, `pipeline.yml` |
 | M3c sliced extract (7-day slices, watermark after all slices) | done; live-verified 2026-12-09 UTC | 1, 3 (live window) | `tests/unit/test_model_and_helpers.py`, `tests/integration/test_extract_load_flow.py` |
 | M4 investigator: evidence bundle, 3 rules, issues job | done; live-verified 2026-12-09 (issues #1–#3) | 4 (bundle + issue body) | `tests/unit/test_investigate_rules.py`, `tests/integration/test_investigate_flow.py` |
-| M5a daily delete reconciliation (count diff + key re-check), Monday-aligned retention, backfill limited to the window | built 2026-12-09; live run pending | D8, 2 (deletes), 3 | `tests/unit/test_reconcile_rules.py`, `tests/integration/test_reconcile_flow.py` |
+| M5a daily delete reconciliation (count diff + key re-check), Monday-aligned retention, backfill limited to the window | done; live-verified 2026-12-09 (run 48377982058) | D8, 2 (deletes), 3 | `tests/unit/test_reconcile_rules.py`, `tests/integration/test_reconcile_flow.py` |
 | M5b README, diagram, example output, fresh-checkout verification | todo | 7 | — |
 
 ## Live verification log
@@ -63,6 +62,13 @@ waits on Asal (Gmail 1a25706f36d3da9b).
   2026-12-08T02:35:51Z → 2026-12-09T02:32:44Z. Freshness pass (16.1 h), volume pass
   (0.963), bad_close_rate warn (28.98, down from 32.38); report exit 0; state 693 MB raw /
   161 MB gz; issues job commented on #1; deploy 404 (Pages not enabled).
+
+- 2026-12-09 UTC run 48377982058 (pipeline, dispatch, 3cf1dd3): first live `reconcile`.
+  Prune 0 rows (cutoff 2026-08-10; the DB holds only the 90-day window so far). Grouped
+  day-count query accepted, 90 days compared in 12 s, 0 days with a local surplus → 0
+  suspects, 0 deleted. The `unique_key in (...)` re-check was not needed, so it is still
+  unproven live (fake-tested). Extract re-read 130,542, all unchanged; checks as the run
+  before; report exit 0; deploy 404. `soda_token present: false` (secret not set).
 
 ### Runner diagnosis 2026-12-09 evening
 - #2 freshness / #3 volume: closed by the runner. The source refresh resumed (run
