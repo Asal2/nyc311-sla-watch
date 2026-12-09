@@ -1,9 +1,10 @@
 # Status
 
-**Next action:** M3c built (7-day `created_date` slices, watermark after all slices,
-D48–D50). Dispatch `pipeline.yml` with `bootstrap=true` on main and check the
-`slice_done` timings; on success run once more without bootstrap to prove the daily
-incremental. Pages deploy still waits on Asal (Gmail 1a25706f36d3da9b). Then M4.
+**Next action:** M4 investigator. M3c is live-verified: the 90-day bootstrap loaded
+987,750 rows in 13 slices and the next incremental run succeeded (runs 48198729934,
+48200412556). The first target for the investigator is the live `bad_close_rate` warn
+(31.15). Pages deploy still waits on Asal (Gmail 1a25706f36d3da9b); after it is enabled the
+next scheduled run publishes the site.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -13,8 +14,8 @@ incremental. Pages deploy still waits on Asal (Gmail 1a25706f36d3da9b). Then M4.
 | M2b degradation mart | done; pushed 2026-12-07, CI green | 4 (partial) | `tests/unit/test_transform_rules.py`, `tests/integration/test_degradation_flow.py` |
 | M2c DQ suite (`check`), source count at extract | done 2026-12-07 | 4 (check fails on injected bad batch) | `tests/unit/test_dq_rules.py`, `tests/integration/test_dq_flow.py` |
 | M3a `report`: HTML + CSVs + status.json, DQ gate, stale mode | done 2026-12-08 | 4 (report not republished, stale banner), 6 (lag fields) | `tests/unit/test_report_helpers.py`, `tests/integration/test_report_flow.py` |
-| M3b Pages, scheduled pipeline, release-asset state, backfill workflow | built 2026-12-08; bootstrap blocked by M3c, deploy by Pages | 3, 6 | `tests/unit/test_state_names.py`, `tests/integration/test_state_flow.py`, `pipeline.yml` |
-| M3c sliced extract (7-day slices, watermark after all slices) | built 2026-12-08 | 1, 3 (live window) | `tests/unit/test_model_and_helpers.py`, `tests/integration/test_extract_load_flow.py` |
+| M3b Pages, scheduled pipeline, release-asset state, backfill workflow | pipeline live 2026-12-09 UTC (bootstrap + incremental green); deploy waits on Pages | 3, 6 | `tests/unit/test_state_names.py`, `tests/integration/test_state_flow.py`, `pipeline.yml` |
+| M3c sliced extract (7-day slices, watermark after all slices) | done; live-verified 2026-12-09 UTC | 1, 3 (live window) | `tests/unit/test_model_and_helpers.py`, `tests/integration/test_extract_load_flow.py` |
 | M4 investigator | todo | 4 | — |
 | M5 delete reconciliation, README, fresh-checkout verification | todo | 7 | — |
 
@@ -38,6 +39,14 @@ incremental. Pages deploy still waits on Asal (Gmail 1a25706f36d3da9b). Then M4.
 - 2026-12-08 run 48135810713 (live-smoke, 14 days): 141,976 rows after 503/timeout
   retries; rerun re-read 90,444, unchanged, same checksum; check not blocked.
 - 2026-12-08 run 48136776735 (live-smoke, 45 days): first page failed (timeouts, 503).
+- 2026-12-09 UTC run 48198729934 (pipeline, bootstrap, a13f56b): 13 slices of 55k–84k
+  rows, 10–85 s each, 0 retries; 987,750 rows inserted, 0 quarantined; watermark
+  2026-12-08T02:35:51.449Z. Checks: completeness pass (0 missing), contract, freshness
+  (22.3h), volume pass; bad_close_rate warn (31.15). Report exit 0; state snapshot
+  684 MB raw / 159 MB gz uploaded; deploy 404 (Pages not enabled).
+- 2026-12-09 UTC run 48200412556 (pipeline, incremental on the restored snapshot): 13
+  slices in ~63 s, 1 retry; 117,518 re-read, all unchanged; watermark unchanged (no new
+  source refresh yet); all checks as above; report exit 0; deploy 404.
 
 ## M2a notes
 - Ambiguous fall-back hour (01:00-01:59 on the first Sunday of November): read as the
