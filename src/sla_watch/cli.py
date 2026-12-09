@@ -8,13 +8,23 @@ import os
 import sqlite3
 import sys
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from sla_watch import dq, investigate, log, pipeline, report, state, transform, warehouse
+from sla_watch import (
+    dq,
+    investigate,
+    log,
+    pipeline,
+    reconcile,
+    report,
+    state,
+    transform,
+    warehouse,
+)
 from sla_watch.config import Config
 from sla_watch.model import SOQL_SELECT
-from sla_watch.soda import SodaClient
+from sla_watch.soda import SodaClient, SodaError
 
 
 def _client(cfg: Config) -> SodaClient:
@@ -35,6 +45,13 @@ def main(argv: list[str] | None = None) -> int:
     bf.add_argument("--start", type=date.fromisoformat, required=True)
     bf.add_argument("--end", type=date.fromisoformat, required=True, help="exclusive")
     bf.add_argument("--force", action="store_true", help="redo slices already completed")
+    rc = sub.add_parser("reconcile", help="prune old rows; flag rows deleted at source")
+    rc.add_argument(
+        "--max-deletes",
+        type=int,
+        default=reconcile.MAX_DELETES,
+        help="refuse (change nothing) above this many confirmed deletes",
+    )
     tf = sub.add_parser("transform", help="full rebuild of fct_requests and marts")
     tf.add_argument("--as-of", type=datetime.fromisoformat, default=None, help="UTC; default now")
     ck = sub.add_parser("check", help="data-quality suite; exit 1 if publishing is blocked")
@@ -69,12 +86,15 @@ def main(argv: list[str] | None = None) -> int:
     cfg = Config.from_env()
     run_id = uuid.uuid4().hex[:12]
     log.bind(run_id=run_id, step=args.cmd)
+    if args.cmd in ("extract-load", "backfill", "reconcile"):
+        # Without a token SODA throttles harder; log presence only, never the value (C7-8).
+        log.event(log.get("sla_watch.cli"), "soda_token", present=cfg.soda_app_token is not None)
     if args.cmd == "state" and args.state_cmd in ("pick", "restore"):
         return _state_offline(args, cfg)  # must not create/open the DB first
     if args.cmd == "investigate":
         return _investigate(cfg, args.out, args.run_id)  # read-only, no connect() (D51)
     if args.cmd == "backfill":
-        err = _backfill_range_error(args.start, args.end)
+        err = _backfill_range_error(args.start, args.end, cfg.window_days)
         if err:
             parser.error(err)
     conn = warehouse.connect(cfg.db_path)
@@ -87,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
         pipeline.run_incremental(conn, _client(cfg), cfg, run_id)
     elif args.cmd == "backfill":
         pipeline.run_backfill(conn, _client(cfg), cfg, run_id, args.start, args.end, args.force)
+    elif args.cmd == "reconcile":
+        return _reconcile(conn, cfg, args.max_deletes)
     elif args.cmd == "transform":
         res = transform.rebuild(conn, as_of)
         log.event(
@@ -118,15 +140,37 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-MAX_BACKFILL_DAYS = 400  # C4-1: bounds SODA load and state size
-
-
-def _backfill_range_error(start: date, end: date) -> str | None:
+def _backfill_range_error(
+    start: date, end: date, window_days: int, today: date | None = None
+) -> str | None:
+    """Backfill only re-reads the window: older rows would be pruned again (D62)."""
     if end <= start:
         return "--end must be after --start"
-    if (end - start).days > MAX_BACKFILL_DAYS:
-        return f"backfill range is limited to {MAX_BACKFILL_DAYS} days"
+    today = today or datetime.now(pipeline.NY).date()
+    first = today - timedelta(days=window_days)
+    if start < first:
+        return f"--start must be on or after {first} (the {window_days}-day window)"
+    if end > today + timedelta(days=1):
+        return f"--end must be on or before {today + timedelta(days=1)}"
     return None
+
+
+def _reconcile(conn: sqlite3.Connection, cfg: Config, max_deletes: int) -> int:
+    logger = log.get("sla_watch.reconcile")
+    try:
+        res = reconcile.run(conn, _client(cfg), cfg, max_deletes=max_deletes)
+    except (reconcile.ReconcileRefused, SodaError) as exc:
+        log.event(logger, "reconcile_refused", error=str(exc)[:300])
+        return 1
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as fh:
+            fh.write(
+                f"\nReconcile: pruned {res.pruned_rows} rows; {len(res.days_with_surplus)} of "
+                f"{res.days_checked} days had surplus rows; {res.deleted} flagged deleted, "
+                f"{res.restored} restored.\n"
+            )
+    return 0
 
 
 def _state_offline(args: argparse.Namespace, cfg: Config) -> int:

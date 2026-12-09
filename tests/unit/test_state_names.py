@@ -72,10 +72,13 @@ def test_cli_pick_reads_names_from_stdin(
 @pytest.mark.parametrize(
     ("start", "end", "ok"),
     [
-        (date(2026, 9, 1), date(2026, 12, 1), True),
-        (date(2026, 12, 1), date(2026, 12, 1), False),
-        (date(2024, 1, 1), date(2026, 1, 1), False),
+        (date(2026, 9, 10), date(2026, 12, 1), True),  # first day of the 90-day window
+        (date(2026, 9, 9), date(2026, 12, 1), False),  # older rows would be pruned (D62)
+        (date(2026, 12, 1), date(2026, 12, 1), False),  # empty range
+        (date(2026, 12, 1), date(2026, 12, 10), True),  # end is exclusive: today + 1
+        (date(2026, 12, 1), date(2026, 12, 11), False),
     ],
 )
-def test_backfill_range_is_bounded(start: date, end: date, ok: bool) -> None:
-    assert (cli._backfill_range_error(start, end) is None) is ok
+def test_backfill_range_stays_in_window(start: date, end: date, ok: bool) -> None:
+    err = cli._backfill_range_error(start, end, window_days=90, today=date(2026, 12, 9))
+    assert (err is None) is ok

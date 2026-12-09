@@ -44,8 +44,8 @@ flagged with a minimum cohort size (default 30). `community_board` values such a
 ## 4. Deliverables
 
 1. Python package `sla_watch` (stdlib `sqlite3` + `requests` + `pydantic`; no pandas)
-   with CLI: `extract-load`, `transform`, `check`, `report`, `run`, `backfill`,
-   `reconcile-deletes`.
+   with CLI: `extract-load`, `backfill`, `reconcile`, `transform`, `check`, `report`,
+   `investigate`, `state`, `status`.
 2. SQLite warehouse: `raw_requests`, `pipeline_state`, `batches`, `quarantine`,
    `fct_requests`, `mart_closure_weekly`, `mart_degradation`.
 3. Data-quality suite (warn/fail); fail blocks publish (write-audit-publish).
@@ -124,8 +124,10 @@ SODA API ─┼▶ extract (keyset (:updated_at,:id), retries) ─▶ batch JSON
   (`cancel-in-progress: false`).
 - **Backfill:** sliced into 7-day `created_date` ranges (D48), each slice its own batch and
   resumable; uses the same upsert path; never moves the incremental watermark.
-- **Deletes:** weekly `reconcile-deletes` pulls `unique_key`s for the window and
-  soft-deletes rows missing at source (count logged; warn if > 0.5%).
+- **Deletes + retention (D58–D63):** daily `reconcile` compares per-day counts at source
+  with local rows, reads keys only for days with a local surplus, re-checks every
+  missing key by `unique_key`, and soft-deletes only confirmed ones (refuses on a short
+  read or > 1,000 deletes). Rows older than window + 30 days (Monday-aligned) are pruned.
 - **DQ noise control:** volume compared with the same weekday over 4 weeks (warn);
   new complaint types (warn); completeness `count(*)` at source vs landed (fail);
   schema drift (fail on missing required columns); bad-close rate per agency (warn).

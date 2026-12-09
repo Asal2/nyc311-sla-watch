@@ -20,7 +20,7 @@ on:
         type: string
         default: ""
       backfill_end:
-        description: "Optional backfill end, YYYY-MM-DD, exclusive (max 400 days)"
+        description: "Optional backfill end, YYYY-MM-DD, exclusive (inside the 90-day window)"
         type: string
         default: ""
 
@@ -66,7 +66,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 210  # restore 15 + backfill 75 + extract 60 + transform/check 25 + report/save ~35 (D50)
+    timeout-minutes: 230  # restore 15 + backfill 75 + extract 60 + reconcile 20 + transform/check 25 + report/save ~35 (D50)
     permissions:
       contents: write  # state snapshots are release assets (D10)
     outputs:
@@ -104,6 +104,16 @@ jobs:
         id: extract
         timeout-minutes: 60  # 13 slices; one bad page can cost ~10 min of retries (C5-5)
         run: python -m sla_watch.cli extract-load
+
+      # Prune rows older than the window + 30 days, then flag rows deleted at source
+      # (D58-D63). A refusal or SODA failure changes nothing and must not stop today's
+      # report, so the step continues on error; Verdict reads its outcome.
+      - name: Reconcile deletes and prune
+        id: reconcile
+        if: steps.extract.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: python -m sla_watch.cli reconcile
 
       - name: Transform
         id: transform
@@ -185,6 +195,7 @@ jobs:
           RESTORE: ${{ steps.restore.outcome }}
           BACKFILL: ${{ steps.backfill.outcome }}
           EXTRACT: ${{ steps.extract.outcome }}
+          RECONCILE: ${{ steps.reconcile.outcome }}
           TRANSFORM: ${{ steps.transform.outcome }}
           CHECK: ${{ steps.check.outcome }}
           REPORT: ${{ steps.report.outputs.code }}
@@ -194,7 +205,7 @@ jobs:
             echo "### Pipeline verdict"
             echo "| step | outcome |"
             echo "|---|---|"
-            for s in RESTORE BACKFILL EXTRACT TRANSFORM CHECK SAVE; do
+            for s in RESTORE BACKFILL EXTRACT RECONCILE TRANSFORM CHECK SAVE; do
               echo "| ${s,,} | ${!s:-n/a} |"
             done
             echo "| report exit | ${REPORT:-n/a} |"
@@ -204,6 +215,8 @@ jobs:
             [ "${!s}" = success ] || ok=false
           done
           case "$BACKFILL" in success | skipped | "") ;; *) ok=false ;; esac
+          # A refused reconcile is red (someone must look), but it never blocked the report.
+          case "$RECONCILE" in success | skipped | "") ;; *) ok=false ;; esac
           # Stale (3) is red too: readers see an old report (D36).
           [ "$REPORT" = 0 ] || ok=false
           $ok || { echo "::error::pipeline did not publish a fresh report"; exit 1; }

@@ -121,6 +121,41 @@ class SodaClient:
             raise SodaError(f"unexpected count payload: {str(rows)[:200]}")
         return int(rows[0]["n"])
 
+    def day_counts(self, where: str) -> dict[str, int]:
+        """Rows per created_date day (`YYYY-MM-DD` -> n), one grouped request."""
+        rows = self._get(
+            {
+                "$select": "date_trunc_ymd(created_date) AS d, count(*) AS n",
+                "$where": where,
+                "$group": "d",
+                "$order": "d",
+                "$limit": "5000",
+            }
+        )
+        out: dict[str, int] = {}
+        for r in rows:
+            if "d" not in r or "n" not in r:
+                raise SodaError(f"unexpected day-count row: {str(r)[:200]}")
+            out[str(r["d"])[:10]] = int(r["n"])
+        return out
+
+    def keys_present(self, keys: list[str], chunk: int = 200) -> set[str]:
+        """Which of `keys` exist at source (any created_date). Keys must be digits."""
+        found: set[str] = set()
+        for i in range(0, len(keys), chunk):
+            part = keys[i : i + chunk]
+            if not all(k.isdigit() for k in part):
+                raise ValueError("unique_key values must be digits")
+            rows = self._get(
+                {
+                    "$select": "unique_key",
+                    "$where": "unique_key in (" + ", ".join(f"'{k}'" for k in part) + ")",
+                    "$limit": str(len(part) + 10),
+                }
+            )
+            found |= {str(r["unique_key"]) for r in rows if "unique_key" in r}
+        return found
+
     def iter_pages(
         self,
         base_where: str,

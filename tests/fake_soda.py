@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 _CREATED_GE = re.compile(r"created_date >= '([^']+)'")
 _CREATED_LT = re.compile(r"created_date < '([^']+)'")
 _UPD_GE = re.compile(r":updated_at >= '([^']+)'")
+_KEYS_IN = re.compile(r"unique_key in \(([^)]*)\)")
 _KEYSET = re.compile(r":updated_at > '([^']+)' OR \(:updated_at = '([^']+)' AND :id > '([^']+)'\)")
 
 
@@ -48,7 +49,22 @@ class FakeSoda:
         rows = [r for r in self.rows if _matches_created(r, where)]
         return [{"n": str(len(rows) + self.count_bias)}]
 
+    def day_counts(self, params: dict[str, str]) -> list[dict[str, Any]]:
+        """`$select=date_trunc_ymd(created_date) AS d, count(*) AS n ... $group=d`."""
+        where = params.get("$where", "")
+        days: dict[str, int] = {}
+        for r in self.rows:
+            if _matches_created(r, where):
+                d = _norm_created(str(r.get("created_date", "")))[:10]
+                days[d] = days.get(d, 0) + 1
+        return [{"d": f"{d}T00:00:00.000", "n": str(n)} for d, n in sorted(days.items())]
+
     def query(self, params: dict[str, str]) -> list[dict[str, Any]]:
+        if params.get("$group"):
+            return self.day_counts(params)
+        if m := _KEYS_IN.search(params.get("$where", "")):
+            wanted = {k.strip().strip("'") for k in m.group(1).split(",")}
+            return [{"unique_key": r["unique_key"]} for r in self.rows if r["unique_key"] in wanted]
         fields = [f.strip() for f in params.get("$select", "").split(",") if f.strip()]
         if "*" in fields or ":*" in fields:
             # Mirrors real SODA: "Star selection" after named fields is a malformed query.

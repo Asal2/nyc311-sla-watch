@@ -1,11 +1,11 @@
 # Status
 
-**Next action:** M5 (delete reconciliation, retention, README, fresh-checkout
-verification). M4 is live: run 48255129544 opened issues #1–#3 (see the live log and the
-diagnosis below). Watch whether the source refresh resumes (freshness/volume) and
-whether the DOB `instant_close` rise persists once it does. Pages deploy still waits on
-Asal (Gmail 1a25706f36d3da9b). The 06:17 UTC schedule did not fire on 2026-12-09
-(checked 07:48 UTC); confirm the 12:47 catch-up or the next day's run.
+**Next action:** live-verify `reconcile` (dispatch the pipeline; first live run of the
+grouped day-count query and `unique_key in (...)`), then M5b: README (setup, run, diagram,
+example output, runbook for refusals) and fresh-checkout verification of all criteria.
+Scheduled runs have **never** fired (0 `schedule` events; 06:17 and 12:47 UTC both missed
+on 2026-12-09): asked Asal (see STATE.md); criterion 6 needs them. Pages deploy still
+waits on Asal (Gmail 1a25706f36d3da9b).
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -18,7 +18,8 @@ Asal (Gmail 1a25706f36d3da9b). The 06:17 UTC schedule did not fire on 2026-12-09
 | M3b Pages, scheduled pipeline, release-asset state, backfill workflow | pipeline live 2026-12-09 UTC (bootstrap + incremental green); deploy waits on Pages | 3, 6 | `tests/unit/test_state_names.py`, `tests/integration/test_state_flow.py`, `pipeline.yml` |
 | M3c sliced extract (7-day slices, watermark after all slices) | done; live-verified 2026-12-09 UTC | 1, 3 (live window) | `tests/unit/test_model_and_helpers.py`, `tests/integration/test_extract_load_flow.py` |
 | M4 investigator: evidence bundle, 3 rules, issues job | done; live-verified 2026-12-09 (issues #1–#3) | 4 (bundle + issue body) | `tests/unit/test_investigate_rules.py`, `tests/integration/test_investigate_flow.py` |
-| M5 delete reconciliation, README, fresh-checkout verification | todo | 7 | — |
+| M5a daily delete reconciliation (count diff + key re-check), Monday-aligned retention, backfill limited to the window | built 2026-12-09; live run pending | D8, 2 (deletes), 3 | `tests/unit/test_reconcile_rules.py`, `tests/integration/test_reconcile_flow.py` |
+| M5b README, diagram, example output, fresh-checkout verification | todo | 7 | — |
 
 ## Live verification log
 - 2026-11-11 run 43066933475: FAILED, HTTP 400 "Star selection" → fixed in 93a61ba
@@ -56,6 +57,19 @@ Asal (Gmail 1a25706f36d3da9b). The 06:17 UTC schedule did not fire on 2026-12-09
   saved; investigator wrote 3 bodies and job `issues` opened #1 bad_close_rate, #2
   freshness, #3 volume; deploy 404 (Pages not enabled). `dq_check` logs now carry
   `severity` and `level: INFO`.
+
+- 2026-12-09 UTC run 48376212301 (pipeline, dispatch by the runner, ad02dab): the source
+  refreshed: 131,459 read, 12,931 inserted, 117,611 updated, 0 quarantined; watermark
+  2026-12-08T02:35:51Z → 2026-12-09T02:32:44Z. Freshness pass (16.1 h), volume pass
+  (0.963), bad_close_rate warn (28.98, down from 32.38); report exit 0; state 693 MB raw /
+  161 MB gz; issues job commented on #1; deploy 404 (Pages not enabled).
+
+### Runner diagnosis 2026-12-09 evening
+- #2 freshness / #3 volume: closed by the runner. The source refresh resumed (run
+  48376212301: both checks pass), confirming the upstream stall diagnosis below.
+- #1 bad_close_rate: still warn after the source caught up (28.98 pp vs 32.38). The rise
+  is not an artefact of partial publishing; it supports a DOB process change. Keep open;
+  re-check for a week, then close as the new normal if the share stays flat.
 
 ### Runner diagnosis 2026-12-09 (issues #1–#3)
 - #2/#3: the source stopped refreshing after 2026-12-08 02:35 UTC and the latest days are
@@ -118,6 +132,16 @@ Asal (Gmail 1a25706f36d3da9b). The 06:17 UTC schedule did not fire on 2026-12-09
 - Watermark = `max(old, min(max key read, run start))` after all slices; a failed run
   leaves it unchanged and the rerun re-reads every slice (idempotent).
 
+## M5a notes
+- `sla-watch reconcile [--max-deletes N]`: prune (window + 30 days, Monday-aligned), then
+  per-day count diff → key read for surplus days → re-check missing keys by `unique_key`
+  → soft-delete confirmed ones; restores flagged rows that reappear. Exit 1 = refused,
+  nothing changed (prune may already have run). Plan:
+  [plan-m5a-deletes-retention.md](plan-m5a-deletes-retention.md); D58–D63.
+- If it refuses for > 1,000 deletes: check a few keys on the source; if real, run it once
+  by hand with `--max-deletes`.
+- After the first live deletes, completeness counts fewer landed rows (R7-7): expected.
+
 ## M4 notes
 - `sla-watch investigate --out DIR [--run-id ID]` (read-only; exit 0, or 1 if the DB is
   unreadable) writes `investigation.json` and `issue-<check>.md` (line 1 title, body
@@ -133,5 +157,7 @@ Asal (Gmail 1a25706f36d3da9b). The 06:17 UTC schedule did not fire on 2026-12-09
 
 ## Known risks / open questions
 - Pages not yet enabled (Asal); until then the deploy job fails while state still saves.
-- Row retention beyond the window and cron keepalive deferred to M5 (D47).
+- Scheduled triggers have never fired for `pipeline.yml` (see Next action).
+- Cron keepalive (60-day inactivity rule) still open; the daily runner commits keep the
+  repo active for now.
 - `SODA_APP_TOKEN` repository secret not yet set (optional; needed before daily schedule).

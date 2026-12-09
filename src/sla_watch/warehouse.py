@@ -211,7 +211,8 @@ def upsert(conn: sqlite3.Connection, rows: Iterable[Request311], batch_id: str) 
             continue
         sets = ", ".join(f"{c}=?" for c in _CONTENT_COLS)
         conn.execute(
-            f"UPDATE raw_requests SET {sets}, stale_quarantined=0, last_batch_id=?, ingested_at=? "
+            f"UPDATE raw_requests SET {sets}, stale_quarantined=0, deleted_at_source=0, "
+            "last_batch_id=?, ingested_at=? "
             "WHERE unique_key=?",
             [*(values[c] for c in _CONTENT_COLS), batch_id, now, r.unique_key],
         )
