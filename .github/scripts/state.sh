@@ -3,7 +3,6 @@
 # All decisions (which snapshot is newest, what to prune, is it intact) live in
 # `sla-watch state ...` and are unit-tested; this script only lists, downloads and uploads.
 #
-#   state.sh has-today   exit 0 if a complete snapshot from today (UTC) exists
 #   state.sh restore     install the newest verified snapshot at $SLA_DB_PATH
 #                        (BOOTSTRAP=true: start empty; refused if any snapshot exists)
 #   state.sh save        pack, upload (.gz first, .sha256 last), prune to $KEEP_SNAPSHOTS
@@ -43,12 +42,6 @@ list_assets() {  # names of completely uploaded assets, every page (R4-4)
 }
 
 newest() { cli state pick | jq -r '.newest // empty'; }
-
-has_today() {
-  local names
-  names=$(list_assets)  # captured first: grep -q closing a pipe early trips pipefail
-  grep -q "^state-$(date -u +%Y%m%d)T[0-9]*Z-.*\.db\.gz\.sha256$" <<<"$names"
-}
 
 restore() {
   local names snap
@@ -100,8 +93,7 @@ save() {
 }
 
 case "${1:-}" in
-  has-today) has_today ;;
   restore) restore ;;
   save) save ;;
-  *) fail "usage: state.sh has-today|restore|save" ;;
+  *) fail "usage: state.sh restore|save" ;;
 esac

@@ -5,6 +5,8 @@ consecutive green days with pipeline lag < 26 h. The 2026-12-10 03:39 UTC schedu
 failed completeness (issue #4, source mid-publish, see the diagnosis below), so the count
 restarts; D67 hardens the pager. Confirm the next run passes completeness and close #4.
 Deploy stays red until Asal enables Pages (Gmail 1a25706f36d3da9b). Keep re-checking #1.
+D68 (2026-12-10): a red run no longer suppresses the 12:47 catch-up; it now skips only
+after a green `pipeline` job in the last 12 h.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -20,6 +22,7 @@ Deploy stays red until Asal enables Pages (Gmail 1a25706f36d3da9b). Keep re-chec
 | M5a daily delete reconciliation (count diff + key re-check), Monday-aligned retention, backfill limited to the window | done; live-verified 2026-12-09 (run 48377982058) | D8, 2 (deletes), 3 | `tests/unit/test_reconcile_rules.py`, `tests/integration/test_reconcile_flow.py` |
 | M5b README + diagram + example output, `docs/OPERATIONS.md`, offline `make demo` (real CLI vs fake API), fresh-checkout verification | done 2026-12-09 | 1, 7 | `tests/integration/test_demo.py` |
 | M5c incident hardening: `probe` command + workflow (D66), slice-end confirmation in the pager (D67) | done 2026-12-10 | 1, 6 | `tests/unit/test_probe.py`, `tests/unit/test_soda_retry.py`, `tests/integration/test_extract_load_flow.py` |
+| M5d catch-up gate: skip only after a green pipeline job in the last 12 h (D68) | done 2026-12-10 | 6 | `tests/unit/test_catchup.py`, CI step on `/usr/bin/python3 -S` |
 
 ## Completion criteria (DESIGN §6), verified from a fresh clone of the M5b commit on 2026-12-09
 
@@ -103,6 +106,14 @@ Deploy stays red until Asal enables Pages (Gmail 1a25706f36d3da9b). Keep re-chec
   (2 / 55,385 rows after the 3rd-last / first id); a literal that is not a real row id
   (`'row-zzzz~…'`) compares as "everything", and `'row-'` is a 400 type mismatch.
 
+### Runner check 2026-12-10 18:40 UTC
+- No scheduled run since 03:39 UTC. That run was the **2026-12-09 12:47 catch-up**
+  (gate log: `SCHEDULE: 47 12 * * *`), delivered 15 h late; today's 06:17 and 12:47
+  crons had not arrived by 18:40 UTC. Under the old gate today's catch-up would have
+  skipped because the red 03:39 run saved a snapshot; D68 fixes that (live check of the
+  new decision on today's jobs: `run: true`).
+- #4 stays open until the next run passes completeness. #1 unchanged (24.02 pp).
+
 ### Runner diagnosis 2026-12-10 (issue #4 completeness)
 - Not a pipeline-logic defect: the keyset predicate is exact on the live API. The run
   started ~70 min after the source refresh, while the dataset was still changing between
@@ -112,8 +123,9 @@ Deploy stays red until Asal enables Pages (Gmail 1a25706f36d3da9b). Keep re-chec
   2 h before it, so it re-reads all 67,407 rows of the refresh (verified by count probe).
 - Hardening shipped as D67 (confirm every slice end with `count(*)`, wait and re-read,
   fail loudly instead of ending short). Close #4 after the next run passes completeness.
-- Open follow-ups: the 12:47 catch-up skips when a failed run already saved today's
-  snapshot; late cron delivery can put a run inside the ~02:30 UTC refresh window.
+- Open follow-ups: ~~the 12:47 catch-up skips when a failed run already saved today's
+  snapshot~~ (fixed by D68); late cron delivery can put a run inside the ~02:30 UTC
+  refresh window (D67 makes that fail loudly; the catch-up now retries).
 - #1 bad_close_rate: 24.02 pp (down from 28.98). Keep open until ~2026-12-16.
 
 ### Runner diagnosis 2026-12-09 night
@@ -169,7 +181,7 @@ Deploy stays red until Asal enables Pages (Gmail 1a25706f36d3da9b). Keep re-chec
 - `report.json` in the site is the render input for the next stale run; keep it deployed.
 
 ## M3b notes
-- `pipeline.yml`: gate (main only; 12:47 catch-up is a no-op if today's snapshot exists)
+- `pipeline.yml`: gate (main only; 12:47 catch-up is a no-op if a pipeline job went green < 12 h ago, D68)
   → pipeline (restore → [backfill] → extract-load → transform → check → export stored
   site → report `--save-site` → upload Pages artifact → save state → Verdict) → deploy
   (report exit 0/3). Plan: [plan-m3b-pipeline.md](plan-m3b-pipeline.md); D39–D47.

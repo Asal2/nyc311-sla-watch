@@ -35,7 +35,8 @@ Logs are JSON lines on stderr with `run_id`, `step`, counts and durations.
 
 ## Daily workflow (`pipeline.yml`)
 
-- Runs at 06:17 UTC; a 12:47 UTC catch-up does nothing if today's snapshot exists.
+- Runs at 06:17 UTC; a 12:47 UTC catch-up does nothing if a `pipeline` job finished green
+  in the last 12 h (D68). GitHub has delivered both crons 14–15 h late.
   GitHub may start scheduled runs late (the first one started 14 h late).
 - Job `pipeline`: restore newest state snapshot → [backfill] → extract-load → reconcile →
   transform → check → report → save state → investigate. Job `deploy` publishes to Pages

@@ -31,6 +31,11 @@ jobs:
           ./actionlint -color
           shellcheck .github/scripts/*.sh
       - run: make typecheck
+      - name: Catch-up decision runs on the gate's bare system Python (D68)
+        run: |
+          code=0
+          printf '' | PYTHONPATH=src /usr/bin/python3 -S -m sla_watch.catchup || code=$?
+          [ "$code" -eq 1 ] || { echo "::error::expected exit 1 (run), got $code"; exit 1; }
       - name: Unit tests
         run: make test-unit
       - name: Integration tests

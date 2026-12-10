@@ -8,7 +8,7 @@ name: pipeline
 on:
   schedule:
     - cron: "17 6 * * *"   # daily run (D18)
-    - cron: "47 12 * * *"  # catch-up; does nothing if today's snapshot exists (R4-8)
+    - cron: "47 12 * * *"  # catch-up; does nothing if a run published < 12 h ago (R4-8, D68)
   workflow_dispatch:
     inputs:
       bootstrap:
@@ -39,6 +39,9 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # list recent pipeline runs and their jobs (D68)
     outputs:
       run: ${{ steps.decide.outputs.run }}
     steps:
@@ -55,10 +58,19 @@ jobs:
             exit 1
           fi
           run=true
-          if [ "$EVENT" = schedule ] && [ "$SCHEDULE" = "47 12 * * *" ] &&
-            .github/scripts/state.sh has-today; then
-            echo "Today's snapshot exists; catch-up run has nothing to do."
-            run=false
+          if [ "$EVENT" = schedule ] && [ "$SCHEDULE" = "47 12 * * *" ]; then
+            # Skip only if a pipeline job finished green in the last 12 h (D68). Any error: run.
+            code=0
+            if jobs=$(.github/scripts/recent-jobs.sh); then
+              printf '%s\n' "$jobs" | PYTHONPATH=src python3 -m sla_watch.catchup || code=$?
+            else
+              code=2
+            fi
+            case "$code" in
+              0) echo "A pipeline run published in the last 12 h; catch-up has nothing to do."; run=false ;;
+              1) echo "No green pipeline run in the last 12 h; catching up." ;;
+              *) echo "::warning::could not read recent runs (exit $code); catching up anyway" ;;
+            esac
           fi
           echo "run=$run" >>"$GITHUB_OUTPUT"
 
