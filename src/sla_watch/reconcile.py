@@ -105,7 +105,8 @@ def _day_keys(client: SodaClient, day: str, cutoff: str) -> set[str]:
     upper = min(f"{nxt}T00:00:00", cutoff)
     where = f"created_date >= '{day}T00:00:00' AND created_date < '{upper}'"
     expected = client.count(where)
-    keyed = dataclasses.replace(client, select=KEY_SELECT)
+    # _day_keys refuses a short read itself (D60), so no end-of-slice count (D67).
+    keyed = dataclasses.replace(client, select=KEY_SELECT, confirm_end=False)
     keys = {str(r["unique_key"]) for page in keyed.iter_pages(where, EPOCH) for r in page}
     if len(keys) < expected:
         # A short read (truncated page, proxy cut) must never look like deletions (R7-2).

@@ -318,3 +318,35 @@ def test_star_selection_is_rejected_like_real_soda(env: tuple[FakeSoda, str, Con
     with pytest.raises(SodaError, match="HTTP 400"):
         pipeline.run_incremental(conn, bad, cfg, "run1", NOW)
     assert "*" not in SOQL_SELECT and SOQL_SELECT.startswith(":id, :updated_at, unique_key")
+
+
+def test_lagging_replica_gap_is_reread_and_loads_every_row(
+    env: tuple[FakeSoda, str, Config],
+) -> None:
+    """D67 / 2026-12-10: page 2 of a slice came back empty from a lagging replica while
+    rows existed, so ~12k rows were never read. The pager confirms with count(*) and
+    re-reads the page."""
+    fake, url, cfg = env
+    fake.stale_keyset_pages = 1
+    conn = warehouse.connect(cfg.db_path)
+    res = pipeline.run_incremental(conn, client(url, cfg), cfg, "run1", NOW)
+    assert res.inserted == 8 == warehouse.count(conn)
+    assert fake.stale_keyset_pages == 0
+
+
+def test_persistent_gap_fails_the_batch_and_keeps_the_watermark(
+    env: tuple[FakeSoda, str, Config],
+) -> None:
+    fake, url, cfg = env
+    conn = warehouse.connect(cfg.db_path)
+    warehouse.set_watermark(conn, "2026-11-01T00:00:00.000Z", "")
+    fake.stale_keyset_pages = 99
+    with pytest.raises(SodaError, match="inconsistent read"):
+        pipeline.run_incremental(conn, client(url, cfg), cfg, "run1", NOW)
+    assert warehouse.get_watermark(conn) == ("2026-11-01T00:00:00.000Z", "")
+    status = conn.execute("SELECT status FROM batches ORDER BY started_at DESC").fetchone()[0]
+    assert status == "failed"
+
+    fake.stale_keyset_pages = 0  # the source settles: the rerun loads everything
+    res = pipeline.run_incremental(conn, client(url, cfg), cfg, "run2", NOW)
+    assert warehouse.count(conn) == 8 and res.watermark_after != "2026-11-01T00:00:00.000Z"

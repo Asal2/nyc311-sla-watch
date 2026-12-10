@@ -120,12 +120,16 @@ def test_retry_after_parsing(value: str | None, expected: float | None) -> None:
 def test_keyset_pagination_params() -> None:
     page1 = [{":updated_at": "2026-11-01T00:00:00.000Z", ":id": f"row-{i}"} for i in range(2)]
     page2 = [{":updated_at": "2026-11-01T00:00:01.000Z", ":id": "row-9"}]
-    client, _, session = make([FakeResp(200, page1), FakeResp(200, page2)], page_size=2)
+    client, _, session = make(
+        [FakeResp(200, page1), FakeResp(200, page2), FakeResp(200, [{"n": "0"}])], page_size=2
+    )
     pages = list(
         client.iter_pages("created_date >= '2026-08-01T00:00:00'", "2026-10-31T00:00:00.000Z")
     )
     assert [len(p) for p in pages] == [2, 1]
-    first, second = (c["params"] for c in session.calls)
+    first, second, end = (c["params"] for c in session.calls)
+    assert end["$select"] == "count(*) AS n"  # slice end confirmed (D67)
+    assert ":id > 'row-9'" in end["$where"]
     assert first["$where"].endswith(":updated_at >= '2026-10-31T00:00:00.000Z'")
     assert first["$order"] == ":updated_at, :id"
     assert "$offset" not in first
@@ -133,3 +137,104 @@ def test_keyset_pagination_params() -> None:
         ":updated_at > '2026-11-01T00:00:00.000Z' OR "
         "(:updated_at = '2026-11-01T00:00:00.000Z' AND :id > 'row-1')"
     ) in second["$where"]
+
+
+def _rows(ts: str, ids: list[str]) -> list[dict[str, str]]:
+    return [{":updated_at": ts, ":id": i} for i in ids]
+
+
+TS = "2026-12-10T02:31:06.516Z"
+ZERO = [{"n": "0"}]
+
+
+def test_slice_end_is_confirmed_by_one_count_past_the_last_key() -> None:
+    client, sleeps, session = make(
+        [FakeResp(200, _rows(TS, ["a", "b"])), FakeResp(200, []), FakeResp(200, ZERO)],
+        page_size=2,
+    )
+    assert [len(p) for p in client.iter_pages("x = 1", TS)] == [2]
+    assert sleeps == []
+    count = session.calls[2]["params"]
+    assert count["$select"] == "count(*) AS n"
+    assert count["$where"] == session.calls[1]["params"]["$where"]
+    assert f"(:updated_at = '{TS}' AND :id > 'b')" in count["$where"]
+
+
+def test_short_page_end_is_confirmed_too() -> None:
+    client, _, session = make([FakeResp(200, _rows(TS, ["a"])), FakeResp(200, ZERO)], page_size=2)
+    assert [len(p) for p in client.iter_pages("", TS)] == [1]
+    assert ":id > 'a'" in session.calls[1]["params"]["$where"]
+
+
+def test_confirm_end_off_makes_no_count() -> None:
+    client, _, session = make([FakeResp(200, _rows(TS, ["a"]))], page_size=2, confirm_end=False)
+    assert [len(p) for p in client.iter_pages("", TS)] == [1]
+    assert len(session.calls) == 1
+
+
+def test_lagging_replica_page_is_reread_after_a_wait() -> None:
+    """2026-12-10: a full page, then [] although the source still holds rows."""
+    client, sleeps, _ = make(
+        [
+            FakeResp(200, _rows(TS, ["a", "b"])),
+            FakeResp(200, []),
+            FakeResp(200, [{"n": "1"}]),
+            FakeResp(200, _rows(TS, ["c"])),
+            FakeResp(200, ZERO),
+        ],
+        page_size=2,
+    )
+    pages = list(client.iter_pages("", TS))
+    assert [p[0][":id"] for p in pages] == ["a", "c"]
+    assert sleeps == [SodaClient.GAP_DELAY_S]
+
+
+def test_stale_short_page_is_caught() -> None:
+    client, sleeps, _ = make(
+        [
+            FakeResp(200, _rows(TS, ["a"])),
+            FakeResp(200, [{"n": "1"}]),
+            FakeResp(200, _rows(TS, ["b"])),
+            FakeResp(200, ZERO),
+        ],
+        page_size=5,
+    )
+    assert [p[0][":id"] for p in client.iter_pages("", TS)] == ["a", "b"]
+    assert len(sleeps) == 1
+
+
+def test_stale_count_cannot_be_detected() -> None:
+    """Known limit (D67): if the count also hits the lagging replica, the slice ends
+    short; the 2 h overlap and the completeness check remain the safety net."""
+    client, _, _ = make(
+        [FakeResp(200, _rows(TS, ["a", "b"])), FakeResp(200, []), FakeResp(200, ZERO)],
+        page_size=2,
+    )
+    assert sum(len(p) for p in client.iter_pages("", TS)) == 2
+
+
+def test_persistent_gap_raises_instead_of_ending_short() -> None:
+    script: list[Any] = [FakeResp(200, _rows(TS, ["a", "b"]))]
+    for _ in range(SodaClient.GAP_RETRIES + 1):
+        script += [FakeResp(200, []), FakeResp(200, [{"n": "5"}])]
+    client, sleeps, _ = make(script, page_size=2)
+    with pytest.raises(SodaError, match="inconsistent read"):
+        list(client.iter_pages("", TS))
+    assert sleeps == [SodaClient.GAP_DELAY_S * a for a in range(1, SodaClient.GAP_RETRIES + 1)]
+
+
+def test_gap_waits_share_one_budget_per_client() -> None:
+    """13 slices must not each wait 6 min inside one 60-min step."""
+    script: list[Any] = []
+    for _ in range(2):
+        script += [FakeResp(200, []), FakeResp(200, [{"n": "5"}])]
+    client, sleeps, _ = make(script, page_size=2)
+    client.gap_waited_s = SodaClient.GAP_BUDGET_S - SodaClient.GAP_DELAY_S
+    with pytest.raises(SodaError, match="inconsistent read"):
+        list(client.iter_pages("", TS))
+    assert sleeps == [SodaClient.GAP_DELAY_S]
+
+
+def test_failed_end_check_does_not_stop_the_read() -> None:
+    client, _, _ = make([FakeResp(200, _rows(TS, ["a"])), FakeResp(400, {"e": 1})], page_size=2)
+    assert sum(len(p) for p in client.iter_pages("", TS)) == 1

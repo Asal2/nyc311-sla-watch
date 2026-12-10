@@ -29,6 +29,7 @@ Logs are JSON lines on stderr with `run_id`, `step`, counts and durations.
 | `check [--as-of]` | 7 data-quality checks on the latest run | 0; 1 publishing blocked |
 | `report --out DIR [--previous DIR] [--bootstrap]` | static site | 0 published; 3 stale copy of previous; 2 refused |
 | `investigate --out DIR [--run-id]` | read-only evidence + issue bodies for warn/fail checks | 0; 1 DB unreadable |
+| `probe '<json list>'` | up to 10 read-only SoQL queries (≤ 50 rows each), one `probe_result` log line each; run it via the `probe` workflow, since only Actions reaches SODA (D66) | 0; 1 a query failed; 2 bad input |
 | `status` | rows, quarantine, batches, watermark, content checksum (JSON) | 0 |
 | `state pack/restore/pick/export-site` | snapshot handling used by the workflow | see `--help` |
 
@@ -62,6 +63,8 @@ window). Each 7-day slice is its own resumable batch; rerun to resume.
 | Report exit 3, banner "stale" on the site | a `fail` check blocked publishing; the old report stays up | read the check table in the step summary and the `dq-investigator` issue; fix the cause or wait for the source; the next good run clears the banner |
 | Report exit 2 | gate closed and no previous site to keep | same as above; first deploy only: `--bootstrap` publishes a placeholder |
 | Reconcile refused (Verdict red, report still published) | a key read came back short or > 1,000 deletes | read the `reconcile_refused` log line (which guard fired); check that day's count on the source; if the deletes are real, run `reconcile --max-deletes N` once by hand |
+| Extract fails "inconsistent read", or `soda_page_gap` lines in the log | the source was publishing during the run: a slice looked finished but `count(*)` still saw rows after the last key (D67) | nothing to fix; the watermark did not move, the next run re-reads. If it repeats daily, the run starts too close to the source refresh (~02:30 UTC) |
+| Completeness fail right after the source refresh | a page was served by a replica that lacked the newest rows (2026-12-10, issue #4) | the 2 h overlap re-reads them next run; close the issue when completeness passes again |
 | Restore fails "corrupt" / checksum | newest snapshot is damaged | delete that `.db.gz` + `.sha256` pair from release `state`, rerun |
 | Freshness / volume warn | the source stopped refreshing or published a partial day | nothing to fix here; it clears when the source catches up; close the issue |
 | Deploy job 404 | GitHub Pages is not enabled | Settings → Pages → Source: GitHub Actions |

@@ -1,10 +1,10 @@
 # Status
 
 **Next action:** criterion 6 only: watch the scheduled runs (06:17 UTC daily) for 3
-consecutive green days with pipeline lag < 26 h. The first scheduled run fired on
-2026-12-09 (14 h late) and its `pipeline` job succeeded; the workflow is still red only
-because the deploy job 404s until Asal enables Pages (Gmail 1a25706f36d3da9b). Keep
-re-checking issue #1.
+consecutive green days with pipeline lag < 26 h. The 2026-12-10 03:39 UTC scheduled run
+failed completeness (issue #4, source mid-publish, see the diagnosis below), so the count
+restarts; D67 hardens the pager. Confirm the next run passes completeness and close #4.
+Deploy stays red until Asal enables Pages (Gmail 1a25706f36d3da9b). Keep re-checking #1.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -19,6 +19,7 @@ re-checking issue #1.
 | M4 investigator: evidence bundle, 3 rules, issues job | done; live-verified 2026-12-09 (issues #1–#3) | 4 (bundle + issue body) | `tests/unit/test_investigate_rules.py`, `tests/integration/test_investigate_flow.py` |
 | M5a daily delete reconciliation (count diff + key re-check), Monday-aligned retention, backfill limited to the window | done; live-verified 2026-12-09 (run 48377982058) | D8, 2 (deletes), 3 | `tests/unit/test_reconcile_rules.py`, `tests/integration/test_reconcile_flow.py` |
 | M5b README + diagram + example output, `docs/OPERATIONS.md`, offline `make demo` (real CLI vs fake API), fresh-checkout verification | done 2026-12-09 | 1, 7 | `tests/integration/test_demo.py` |
+| M5c incident hardening: `probe` command + workflow (D66), slice-end confirmation in the pager (D67) | done 2026-12-10 | 1, 6 | `tests/unit/test_probe.py`, `tests/unit/test_soda_retry.py`, `tests/integration/test_extract_load_flow.py` |
 
 ## Completion criteria (DESIGN §6), verified from a fresh clone of the M5b commit on 2026-12-09
 
@@ -29,7 +30,7 @@ re-checking issue #1.
 | 3 | backfill twice → identical checksum, watermark unmoved | met | `test_extract_load_flow.py`, `test_state_flow.py` |
 | 4 | bad batch → check fails, stale banner, evidence, issue body | met | `test_dq_flow.py`, `test_report_flow.py`, `test_investigate_flow.py` |
 | 5 | retries: 429 + Retry-After, 5xx, timeouts, 4xx | met | `test_soda_retry.py` |
-| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open** | 1 scheduled run (2026-12-09, pipeline job green, lag 0 h); deploy red until Pages is enabled |
+| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open** | 2026-12-09 scheduled: pipeline green (lag 0 h); 2026-12-10 03:39 UTC scheduled: completeness fail (#4), count restarts; deploy red until Pages is enabled |
 | 7 | CI green on main; README verified from a fresh checkout | met (CI on push) | `make setup`, `make check`, `make demo`, README links and mermaid render checked in a fresh clone |
 
 ## Live verification log
@@ -89,6 +90,31 @@ re-checking issue #1.
   rest pass); report exit 0, 45 degraded groups; state 161 MB gz saved; investigator
   commented on #1; deploy 404 (Pages). Scheduling works; the earlier misses were GitHub
   not yet having registered or delivering the cron.
+
+- 2026-12-10 UTC run 48466059642 (pipeline, `schedule`, delivered 03:39 UTC, 1c9e53a):
+  slices 0–11 normal; the open-ended slice 12 returned exactly one full 50,000-row page,
+  then an empty keyset page, so the run read 125,404 (0 inserted, 53,773 updated) and moved
+  the watermark to 2026-12-10T02:32:41.463Z. Reconcile: 2 surplus days, 0 suspects.
+  Check: **completeness fail** (12,040 of 1,001,566 missing, 1.2 %), bad_close_rate warn
+  24.02, rest pass; report exit 3 (stale); investigator opened #4; deploy 404.
+- 2026-12-10 UTC probe runs 48497743781, 48498160689, 48498489323 (D66, read-only): today's
+  refresh stamped 55,386 rows at 02:31:06.516Z and 12,021 rows at 02:32:43–49Z; **no** row
+  has the run's last key time 02:32:41.463Z; `:id` tiebreak on a real row id is exact
+  (2 / 55,385 rows after the 3rd-last / first id); a literal that is not a real row id
+  (`'row-zzzz~…'`) compares as "everything", and `'row-'` is a 400 type mismatch.
+
+### Runner diagnosis 2026-12-10 (issue #4 completeness)
+- Not a pipeline-logic defect: the keyset predicate is exact on the live API. The run
+  started ~70 min after the source refresh, while the dataset was still changing between
+  page requests (the boundary row's timestamp no longer exists; page 2 saw nothing after
+  it). The completeness gate did its job: publishing was blocked and the old site kept.
+- Self-heals: the unread rows are later than the new watermark, and the next run starts
+  2 h before it, so it re-reads all 67,407 rows of the refresh (verified by count probe).
+- Hardening shipped as D67 (confirm every slice end with `count(*)`, wait and re-read,
+  fail loudly instead of ending short). Close #4 after the next run passes completeness.
+- Open follow-ups: the 12:47 catch-up skips when a failed run already saved today's
+  snapshot; late cron delivery can put a run inside the ~02:30 UTC refresh window.
+- #1 bad_close_rate: 24.02 pp (down from 28.98). Keep open until ~2026-12-16.
 
 ### Runner diagnosis 2026-12-09 night
 - #1 bad_close_rate: unchanged at 28.98 pp (no source refresh since the evening run).

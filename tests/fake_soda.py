@@ -42,10 +42,15 @@ class FakeSoda:
         self.requests: list[dict[str, str]] = []
         self.count_bias = 0  # added to count(*) answers, to simulate rows lost in transit
         self.count_error: int | None = None  # HTTP status to answer count(*) with
+        # Answer this many keyset (page 2+) queries with [] although rows exist: a replica
+        # that lags behind the one the previous page came from (2026-12-10, D67).
+        self.stale_keyset_pages = 0
 
     def count(self, params: dict[str, str]) -> list[dict[str, Any]]:
         """`$select=count(*) AS n` -> [{"n": "<str>"}], like SODA (numbers as strings)."""
         where = params.get("$where", "")
+        if ":updated_at" in where:  # the pager confirming an empty page (D67)
+            return [{"n": str(len(self._filter(where)))}]
         rows = [r for r in self.rows if _matches_created(r, where)]
         return [{"n": str(len(rows) + self.count_bias)}]
 
@@ -59,17 +64,8 @@ class FakeSoda:
                 days[d] = days.get(d, 0) + 1
         return [{"d": f"{d}T00:00:00.000", "n": str(n)} for d, n in sorted(days.items())]
 
-    def query(self, params: dict[str, str]) -> list[dict[str, Any]]:
-        if params.get("$group"):
-            return self.day_counts(params)
-        if m := _KEYS_IN.search(params.get("$where", "")):
-            wanted = {k.strip().strip("'") for k in m.group(1).split(",")}
-            return [{"unique_key": r["unique_key"]} for r in self.rows if r["unique_key"] in wanted]
-        fields = [f.strip() for f in params.get("$select", "").split(",") if f.strip()]
-        if "*" in fields or ":*" in fields:
-            # Mirrors real SODA: "Star selection" after named fields is a malformed query.
-            raise MalformedQuery("Star selection")
-        where = params.get("$where", "")
+    def _filter(self, where: str) -> list[dict[str, Any]]:
+        """Rows matching the created_date and :updated_at keyset parts, in page order."""
         rows = self.rows
         if m := _CREATED_GE.search(where):
             rows = [
@@ -88,8 +84,23 @@ class FakeSoda:
             ]
         elif m := _UPD_GE.search(where):
             rows = [r for r in rows if r[":updated_at"] >= m.group(1)]
-        rows = sorted(rows, key=lambda r: (r[":updated_at"], r[":id"]))
-        rows = rows[: int(params.get("$limit", "1000"))]
+        return sorted(rows, key=lambda r: (r[":updated_at"], r[":id"]))
+
+    def query(self, params: dict[str, str]) -> list[dict[str, Any]]:
+        if params.get("$group"):
+            return self.day_counts(params)
+        if m := _KEYS_IN.search(params.get("$where", "")):
+            wanted = {k.strip().strip("'") for k in m.group(1).split(",")}
+            return [{"unique_key": r["unique_key"]} for r in self.rows if r["unique_key"] in wanted]
+        fields = [f.strip() for f in params.get("$select", "").split(",") if f.strip()]
+        if "*" in fields or ":*" in fields:
+            # Mirrors real SODA: "Star selection" after named fields is a malformed query.
+            raise MalformedQuery("Star selection")
+        where = params.get("$where", "")
+        if self.stale_keyset_pages and _KEYSET.search(where):
+            self.stale_keyset_pages -= 1
+            return []
+        rows = self._filter(where)[: int(params.get("$limit", "1000"))]
         if fields:
             rows = [{k: v for k, v in r.items() if k in fields} for r in rows]
         return rows

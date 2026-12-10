@@ -70,6 +70,8 @@ class SodaClient:
     session: requests.Session = field(default_factory=requests.Session)
     sleep: Callable[[float], None] = time.sleep
     rng: random.Random = field(default_factory=random.Random)
+    confirm_end: bool = True  # D67; reconcile checks its own counts
+    gap_waited_s: float = 0.0
 
     @property
     def url(self) -> str:
@@ -156,6 +158,9 @@ class SodaClient:
             found |= {str(r["unique_key"]) for r in rows if "unique_key" in r}
         return found
 
+    GAP_RETRIES = 3
+    GAP_DELAY_S = 60.0
+    GAP_BUDGET_S = 360.0
     PROBE_KEYS = frozenset({"$select", "$where", "$order", "$group", "$limit"})
     PROBE_MAX_LIMIT = 50
 
@@ -177,28 +182,68 @@ class SodaClient:
         start_updated_at: str,
         start_id: str = "",
     ) -> Iterator[list[Row]]:
-        """Yield pages of rows with :updated_at >= start (keyset-paginated)."""
+        """Yield pages of rows with :updated_at >= start (keyset-paginated).
+
+        When a slice seems to end (an empty or short page) and `confirm_end` is set, one
+        server `count(*)` of the rows past the last key read must be 0 (D67). While the
+        source publishes, SODA can answer a page from a replica that lacks rows another
+        replica already served; then wait and re-read from the same key. After
+        GAP_RETRIES attempts, or GAP_BUDGET_S of waiting per client, raise so the batch
+        fails and the watermark stays put. The count can hit a lagging replica too, so
+        the completeness check stays the safety net."""
         last_ts, last_id = start_updated_at, start_id
         first = True
+        gaps = 0
         while True:
-            if first and not last_id:
-                key = f":updated_at >= '{last_ts}'"
-            else:
-                key = (
-                    f"(:updated_at > '{last_ts}' OR "
-                    f"(:updated_at = '{last_ts}' AND :id > '{last_id}'))"
+            where = _keyset_where(base_where, last_ts, last_id, inclusive=first and not last_id)
+            page = self._get(
+                {
+                    "$select": self.select,
+                    "$where": where,
+                    "$order": ":updated_at, :id",
+                    "$limit": str(self.page_size),
+                }
+            )
+            if page:
+                yield page
+                first = False
+                last_ts, last_id = str(page[-1][":updated_at"]), str(page[-1][":id"])
+                if len(page) >= self.page_size:
+                    continue
+                where = _keyset_where(base_where, last_ts, last_id, inclusive=False)
+            if not self.confirm_end:
+                return
+            try:
+                n = self.count(where)
+            except SodaError as exc:  # the check is extra; it must not stop a load (D22)
+                log.event(logger, "soda_end_check_failed", error=str(exc)[:200])
+                return
+            if n == 0:
+                return
+            gaps += 1
+            delay = self.GAP_DELAY_S * gaps
+            if gaps > self.GAP_RETRIES or self.gap_waited_s + delay > self.GAP_BUDGET_S:
+                raise SodaError(
+                    f"inconsistent read: the slice ended at {last_ts}/{last_id} but the "
+                    f"source counts {n} rows after it (source publishing?)"
                 )
-            first = False
-            params = {
-                "$select": self.select,
-                "$where": f"({base_where}) AND {key}" if base_where else key,
-                "$order": ":updated_at, :id",
-                "$limit": str(self.page_size),
-            }
-            page = self._get(params)
-            if not page:
-                return
-            yield page
-            if len(page) < self.page_size:
-                return
-            last_ts, last_id = str(page[-1][":updated_at"]), str(page[-1][":id"])
+            log.event(
+                logger,
+                "soda_page_gap",
+                attempt=gaps,
+                after_updated_at=last_ts,
+                after_id=last_id,
+                source_rows=n,
+                delay_s=delay,
+            )
+            self.gap_waited_s += delay
+            self.sleep(delay)
+
+
+def _keyset_where(base_where: str, ts: str, row_id: str, *, inclusive: bool) -> str:
+    """Rows from (inclusive) or strictly after the key (:updated_at, :id)."""
+    if inclusive:
+        key = f":updated_at >= '{ts}'"
+    else:
+        key = f"(:updated_at > '{ts}' OR (:updated_at = '{ts}' AND :id > '{row_id}'))"
+    return f"({base_where}) AND {key}" if base_where else key
