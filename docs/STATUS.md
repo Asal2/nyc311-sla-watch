@@ -1,10 +1,10 @@
 # Status
 
-**Next action:** M5b: README (setup, run, diagram,
-example output, runbook for refusals) and fresh-checkout verification of all criteria.
-Scheduled runs have **never** fired (0 `schedule` events; 06:17 and 12:47 UTC both missed
-on 2026-12-09): asked Asal (see STATE.md); criterion 6 needs them. Pages deploy still
-waits on Asal (Gmail 1a25706f36d3da9b).
+**Next action:** criterion 6 only: watch the scheduled runs (06:17 UTC daily) for 3
+consecutive green days with pipeline lag < 26 h. The first scheduled run fired on
+2026-12-09 (14 h late) and its `pipeline` job succeeded; the workflow is still red only
+because the deploy job 404s until Asal enables Pages (Gmail 1a25706f36d3da9b). Keep
+re-checking issue #1.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -18,7 +18,19 @@ waits on Asal (Gmail 1a25706f36d3da9b).
 | M3c sliced extract (7-day slices, watermark after all slices) | done; live-verified 2026-12-09 UTC | 1, 3 (live window) | `tests/unit/test_model_and_helpers.py`, `tests/integration/test_extract_load_flow.py` |
 | M4 investigator: evidence bundle, 3 rules, issues job | done; live-verified 2026-12-09 (issues #1–#3) | 4 (bundle + issue body) | `tests/unit/test_investigate_rules.py`, `tests/integration/test_investigate_flow.py` |
 | M5a daily delete reconciliation (count diff + key re-check), Monday-aligned retention, backfill limited to the window | done; live-verified 2026-12-09 (run 48377982058) | D8, 2 (deletes), 3 | `tests/unit/test_reconcile_rules.py`, `tests/integration/test_reconcile_flow.py` |
-| M5b README, diagram, example output, fresh-checkout verification | todo | 7 | — |
+| M5b README + diagram + example output, `docs/OPERATIONS.md`, offline `make demo` (real CLI vs fake API), fresh-checkout verification | done 2026-12-09 | 1, 7 | `tests/integration/test_demo.py` |
+
+## Completion criteria (DESIGN §6), verified from a fresh clone of the M5b commit on 2026-12-09
+
+| # | Criterion | State | Evidence |
+|---|---|---|---|
+| 1 | fresh clone: `make setup && make test`, no network for tests | met | setup + 104 unit / 50 integration pass in a fresh clone |
+| 2 | exact rows, replay adds 0, updates without duplicate keys, older batch ignored | met | `test_extract_load_flow.py`; demo re-run keeps rows + checksum |
+| 3 | backfill twice → identical checksum, watermark unmoved | met | `test_extract_load_flow.py`, `test_state_flow.py` |
+| 4 | bad batch → check fails, stale banner, evidence, issue body | met | `test_dq_flow.py`, `test_report_flow.py`, `test_investigate_flow.py` |
+| 5 | retries: 429 + Retry-After, 5xx, timeouts, 4xx | met | `test_soda_retry.py` |
+| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open** | 1 scheduled run (2026-12-09, pipeline job green, lag 0 h); deploy red until Pages is enabled |
+| 7 | CI green on main; README verified from a fresh checkout | met (CI on push) | `make setup`, `make check`, `make demo`, README links and mermaid render checked in a fresh clone |
 
 ## Live verification log
 - 2026-11-11 run 43066933475: FAILED, HTTP 400 "Star selection" → fixed in 93a61ba
@@ -69,6 +81,18 @@ waits on Asal (Gmail 1a25706f36d3da9b).
   suspects, 0 deleted. The `unique_key in (...)` re-check was not needed, so it is still
   unproven live (fake-tested). Extract re-read 130,542, all unchanged; checks as the run
   before; report exit 0; deploy 404. `soda_token present: false` (secret not set).
+
+- 2026-12-09 UTC run 48402836327 (pipeline, **first `schedule` event**, cron `17 6 * * *`
+  delivered at 20:53 UTC, 5678f1f): gate ran, pipeline job success in 4 min 17 s: 13
+  slices, 130,542 re-read all unchanged (no new source refresh); reconcile 90 days, 1 read
+  timeout retried, 0 surplus days, 0 pruned; checks as before (bad_close_rate warn 28.98,
+  rest pass); report exit 0, 45 degraded groups; state 161 MB gz saved; investigator
+  commented on #1; deploy 404 (Pages). Scheduling works; the earlier misses were GitHub
+  not yet having registered or delivering the cron.
+
+### Runner diagnosis 2026-12-09 night
+- #1 bad_close_rate: unchanged at 28.98 pp (no source refresh since the evening run).
+  Keep open; same plan as below.
 
 ### Runner diagnosis 2026-12-09 evening
 - #2 freshness / #3 volume: closed by the runner. The source refresh resumed (run
@@ -148,6 +172,15 @@ waits on Asal (Gmail 1a25706f36d3da9b).
   by hand with `--max-deletes`.
 - After the first live deletes, completeness counts fewer landed rows (R7-7): expected.
 
+## M5b notes
+- `make demo` = `python3 tests/integration/test_demo.py demo-site` (D64): 945 synthetic
+  rows over 63 days, real CLI in subprocesses against `fake_soda`, asserts one degraded
+  group, all checks pass and an unchanged checksum on re-run. ~2 s; also runs in
+  `make test-integration`.
+- README is the short view; config, CLI exit codes, workflow and refusal runbook are in
+  [OPERATIONS.md](OPERATIONS.md) (D65). `docs/demo-report.png` is a screenshot of the
+  demo site (regenerate by hand if the report layout changes).
+
 ## M4 notes
 - `sla-watch investigate --out DIR [--run-id ID]` (read-only; exit 0, or 1 if the DB is
   unreadable) writes `investigation.json` and `issue-<check>.md` (line 1 title, body
@@ -163,7 +196,6 @@ waits on Asal (Gmail 1a25706f36d3da9b).
 
 ## Known risks / open questions
 - Pages not yet enabled (Asal); until then the deploy job fails while state still saves.
-- Scheduled triggers have never fired for `pipeline.yml` (see Next action).
 - Cron keepalive (60-day inactivity rule) still open; the daily runner commits keep the
   repo active for now.
 - `SODA_APP_TOKEN` repository secret not yet set (optional; needed before daily schedule).
