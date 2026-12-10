@@ -68,6 +68,10 @@ def main(argv: list[str] | None = None) -> int:
     iv.add_argument("--out", type=Path, required=True)
     iv.add_argument("--run-id", default=None, help="checked run; default the latest checked")
     sub.add_parser("status", help="print warehouse counts and watermark as JSON")
+    pb = sub.add_parser("probe", help="read-only SoQL probes against the source (D66)")
+    pb.add_argument(
+        "queries", help='JSON list of {"$select","$where","$order","$group","$limit"} objects'
+    )
     st = sub.add_parser("state", help="snapshot handling for release-asset state")
     ss = st.add_subparsers(dest="state_cmd", required=True)
     sp = ss.add_parser("pack", help="verify + snapshot SLA_DB_PATH into DIR")
@@ -86,11 +90,13 @@ def main(argv: list[str] | None = None) -> int:
     cfg = Config.from_env()
     run_id = uuid.uuid4().hex[:12]
     log.bind(run_id=run_id, step=args.cmd)
-    if args.cmd in ("extract-load", "backfill", "reconcile"):
+    if args.cmd in ("extract-load", "backfill", "reconcile", "probe"):
         # Without a token SODA throttles harder; log presence only, never the value (C7-8).
         log.event(log.get("sla_watch.cli"), "soda_token", present=cfg.soda_app_token is not None)
     if args.cmd == "state" and args.state_cmd in ("pick", "restore"):
         return _state_offline(args, cfg)  # must not create/open the DB first
+    if args.cmd == "probe":
+        return _probe(cfg, args.queries)  # no DB at all
     if args.cmd == "investigate":
         return _investigate(cfg, args.out, args.run_id)  # read-only, no connect() (D51)
     if args.cmd == "backfill":
@@ -153,6 +159,42 @@ def _backfill_range_error(
     if end > today + timedelta(days=1):
         return f"--end must be on or before {today + timedelta(days=1)}"
     return None
+
+
+PROBE_MAX_QUERIES = 10
+
+
+def _probe(cfg: Config, raw: str) -> int:
+    """Run up to PROBE_MAX_QUERIES small SoQL queries and log each result as one JSON line.
+
+    The runner's workspace cannot reach SODA, so live API semantics are checked through
+    the `probe` workflow (D66). Exit 2 for bad input, 1 if a query fails."""
+    logger = log.get("sla_watch.probe")
+    try:
+        queries = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        log.event(logger, "probe_bad_input", error=str(exc)[:200])
+        return 2
+    if (
+        not isinstance(queries, list)
+        or not 1 <= len(queries) <= PROBE_MAX_QUERIES
+        or not all(
+            isinstance(q, dict) and all(isinstance(v, str) for v in q.values()) for q in queries
+        )
+    ):
+        log.event(logger, "probe_bad_input", error=f"need 1..{PROBE_MAX_QUERIES} string maps")
+        return 2
+    client = _client(cfg)
+    failed = False
+    for i, q in enumerate(queries):
+        try:
+            rows = client.probe(q)
+        except SodaError as exc:
+            log.event(logger, "probe_failed", query=i, params=q, error=str(exc)[:300])
+            failed = True
+            continue
+        log.event(logger, "probe_result", query=i, params=q, n=len(rows), rows=rows)
+    return 1 if failed else 0
 
 
 def _reconcile(conn: sqlite3.Connection, cfg: Config, max_deletes: int) -> int:

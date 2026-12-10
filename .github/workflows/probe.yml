@@ -1,0 +1,32 @@
+name: probe
+
+# Read-only SoQL probes against the live source, for diagnosis (D66). The runner's
+# workspace cannot reach SODA, so it checks API semantics here and reads the job log.
+# Each query is capped at 50 rows and a run at 10 queries: no state, no writes.
+on:
+  workflow_dispatch:
+    inputs:
+      queries:
+        description: 'JSON list, e.g. [{"$select":"count(*) AS n","$where":"..."}]'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SODA_APP_TOKEN: ${{ secrets.SODA_APP_TOKEN }}
+      QUERIES: ${{ inputs.queries }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.lock
+      - run: make setup
+      # The input reaches the program only through $QUERIES, never the shell script.
+      - run: python -m sla_watch.cli probe "$QUERIES"

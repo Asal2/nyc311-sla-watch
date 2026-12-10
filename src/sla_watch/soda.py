@@ -156,6 +156,21 @@ class SodaClient:
             found |= {str(r["unique_key"]) for r in rows if "unique_key" in r}
         return found
 
+    PROBE_KEYS = frozenset({"$select", "$where", "$order", "$group", "$limit"})
+    PROBE_MAX_LIMIT = 50
+
+    def probe(self, params: dict[str, str]) -> list[Row]:
+        """One small read-only SoQL query for diagnosis (D66). Only select/where/order/
+        group/limit are allowed and `$limit` is capped, so a probe can never page the
+        dataset or send anything but a GET."""
+        bad = sorted(set(params) - self.PROBE_KEYS)
+        if bad:
+            raise SodaError(f"probe: unsupported parameter(s) {bad}")
+        limit = int(params.get("$limit", self.PROBE_MAX_LIMIT))
+        if not 1 <= limit <= self.PROBE_MAX_LIMIT:
+            raise SodaError(f"probe: $limit must be 1..{self.PROBE_MAX_LIMIT}")
+        return self._get({**params, "$limit": str(limit)})
+
     def iter_pages(
         self,
         base_where: str,
