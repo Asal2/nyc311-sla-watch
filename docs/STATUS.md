@@ -255,3 +255,14 @@ Keep re-checking #1 (28.92 pp); close it as the new normal after ~2026-12-16 if 
 - Cron keepalive (60-day inactivity rule) still open; the daily runner commits keep the
   repo active for now.
 - `SODA_APP_TOKEN` repository secret not yet set (optional; needed before daily schedule).
+
+- 2026-12-11 06:10 UTC run 48726161463 (schedule, 12:47 catch-up cron of 12-10, fc7f0f4):
+  gate skipped (green job 48664293316 7 h earlier, D68); deploy ran on no artifact and
+  failed → D70.
+- 2026-12-11 07:44 UTC run 48738779415 (dispatch by the runner, c5da231): all four jobs
+  green, run conclusion **success** (first since deploy was added); deploy: `pages
+  enabled: false` + notice. Incremental 112,148 re-read, 0 inserted/updated, 0
+  quarantined; watermark unchanged at 2026-12-10T02:32:49Z (source has not published the
+  12-11 refresh). Checks: completeness/contract pass, freshness warn (29.26 h), volume
+  warn (0.045), bad_close_rate warn (31.19); lag 0 h. Issues #5 freshness and #6 volume
+  opened: stalled source refresh as #2/#3 on 12-09; close when the refresh lands.
