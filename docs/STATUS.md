@@ -1,13 +1,12 @@
 # Status
 
-**Next action:** criterion 6 only: watch the scheduled runs for 3 consecutive green days
-with pipeline lag < 26 h. Day 1 of 3: the 2026-12-10 06:17 cron (run 48664293316, 22:37 UTC)
-had a green `pipeline` job, lag 0 h. The 12:47 catch-up of 12-10 (run 48726161463, 06:10 UTC
-on 12-11) correctly skipped (green job 7 h earlier, D68), but `deploy` still ran on no
-artifact and turned the run red → D70 (deploy needs a report and skips while Pages is off).
-Day 2 = the 2026-12-11 06:17 cron (expected ~22:30 UTC). If no green pipeline job for a day
-has finished ~24 h after its cron, dispatch one. Pages waits on Asal (Gmail 1a25706f36d3da9b).
-Keep re-checking #1 (28.92 pp); close it as the new normal after ~2026-12-16 if it stays flat.
+**Next action:** criterion 6 only: 3 consecutive green days with pipeline lag < 26 h.
+Day 1 = 2026-12-10 (cron run 48664293316). **Day 2 = 2026-12-11:** dispatch run
+48850354409 (16723ea, 19:00 UTC) green, lag 0 h, source refresh landed (#5/#6 closed); the
+12-11 06:17 cron (expected ~22:30 UTC) should also be green. Day 3 = 2026-12-12 (06:17
+cron, expected ~22:30 UTC on 12-12). If no green pipeline job for a day has finished ~24 h
+after its cron, dispatch one. Pages waits on Asal (Gmail 1a25706f36d3da9b). Keep
+re-checking #1 (28.31 pp); close it as the new normal after ~2026-12-16 if it stays flat.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -37,7 +36,7 @@ Keep re-checking #1 (28.92 pp); close it as the new normal after ~2026-12-16 if 
 | 3 | backfill twice → identical checksum, watermark unmoved | met | `test_extract_load_flow.py`, `test_state_flow.py` |
 | 4 | bad batch → check fails, stale banner, evidence, issue body | met | `test_dq_flow.py`, `test_report_flow.py`, `test_investigate_flow.py` |
 | 5 | retries: 429 + Retry-After, 5xx, timeouts, 4xx | met | `test_soda_retry.py` |
-| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open** | 2026-12-09 scheduled: pipeline green (lag 0 h); 2026-12-10 03:39 UTC scheduled: completeness fail (#4), count restarts; **day 1:** 2026-12-10 06:17 cron (run 48664293316, 22:37 UTC) pipeline green, lag 0 h; 12-10 catch-up (run 48726161463) skipped correctly; from D70 deploy skips (green) while Pages is off |
+| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open (day 2 of 3)** | 2026-12-09 scheduled: pipeline green (lag 0 h); 2026-12-10 03:39 UTC scheduled: completeness fail (#4), count restarts; **day 1:** 2026-12-10 06:17 cron (run 48664293316, 22:37 UTC) pipeline green, lag 0 h; 12-10 catch-up (run 48726161463) skipped correctly; from D70 deploy skips (green) while Pages is off; **day 2:** 2026-12-11 dispatch run 48850354409 green, lag 0 h |
 | 7 | CI green on main; README verified from a fresh checkout | met (CI on push) | `make setup`, `make check`, `make demo`, README links and mermaid render checked in a fresh clone |
 
 ## Live verification log
@@ -268,3 +267,10 @@ Keep re-checking #1 (28.92 pp); close it as the new normal after ~2026-12-16 if 
   12-11 refresh). Checks: completeness/contract pass, freshness warn (29.26 h), volume
   warn (0.045), bad_close_rate warn (31.19); lag 0 h. Issues #5 freshness and #6 volume
   opened: stalled source refresh as #2/#3 on 12-09; close when the refresh lands.
+- 2026-12-11 19:00 UTC run 48850354409 (dispatch by the runner, 16723ea, M5g): all five
+  jobs green, run **success**. `keepalive`: "re-enabled pipeline.yml" (live-verified D71,
+  job token has `actions: write`). The source refresh landed: 11,661 inserted, 98,671
+  updated, 14,932 unchanged, 0 quarantined; watermark 2026-12-10T02:32:49Z →
+  2026-12-11T02:32:47Z. Checks: all pass except bad_close_rate warn (28.31, #1 commented);
+  freshness and volume pass again → #5/#6 closed by the runner. Lag 0 h. Deploy skipped
+  with the Pages-off notice (D70).
