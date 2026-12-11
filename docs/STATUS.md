@@ -1,11 +1,13 @@
 # Status
 
 **Next action:** criterion 6 only: watch the scheduled runs for 3 consecutive green days
-with pipeline lag < 26 h. Day 1 of 3: the 2026-12-10 06:17 cron (delivered 22:37 UTC, run
-48664293316) had a green `pipeline` job, completeness pass (the 12,040 rows missed on 12-10
-were re-read), lag 0 h; #4 closed. Its `issues` job failed on one GitHub HTTP 500 → D69
-(retries). Deploy stays red until Asal enables Pages (Gmail 1a25706f36d3da9b). Keep
-re-checking #1 (28.92 pp); close it as the new normal after ~2026-12-16 if it stays flat.
+with pipeline lag < 26 h. Day 1 of 3: the 2026-12-10 06:17 cron (run 48664293316, 22:37 UTC)
+had a green `pipeline` job, lag 0 h. The 12:47 catch-up of 12-10 (run 48726161463, 06:10 UTC
+on 12-11) correctly skipped (green job 7 h earlier, D68), but `deploy` still ran on no
+artifact and turned the run red → D70 (deploy needs a report and skips while Pages is off).
+Day 2 = the 2026-12-11 06:17 cron (expected ~22:30 UTC). If no green pipeline job for a day
+has finished ~24 h after its cron, dispatch one. Pages waits on Asal (Gmail 1a25706f36d3da9b).
+Keep re-checking #1 (28.92 pp); close it as the new normal after ~2026-12-16 if it stays flat.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -23,6 +25,7 @@ re-checking #1 (28.92 pp); close it as the new normal after ~2026-12-16 if it st
 | M5c incident hardening: `probe` command + workflow (D66), slice-end confirmation in the pager (D67) | done 2026-12-10 | 1, 6 | `tests/unit/test_probe.py`, `tests/unit/test_soda_retry.py`, `tests/integration/test_extract_load_flow.py` |
 | M5d catch-up gate: skip only after a green pipeline job in the last 12 h (D68) | done 2026-12-10 | 6 | `tests/unit/test_catchup.py`, CI step on `/usr/bin/python3 -S` |
 | M5e `issues.sh` survives transient GitHub API errors; never re-sends a create blindly (D69) | done 2026-12-11 | 4, 6 | `tests/integration/test_issues_script.py` (real script vs `tests/fake_gh.py`) |
+| M5f deploy needs a report and skips with a notice while Pages is off (D70) | done 2026-12-11 | 6 (run status reflects data) | `tests/integration/test_pages_script.py` (real script vs stub `gh`) |
 
 ## Completion criteria (DESIGN §6), verified from a fresh clone of the M5b commit on 2026-12-09
 
@@ -33,7 +36,7 @@ re-checking #1 (28.92 pp); close it as the new normal after ~2026-12-16 if it st
 | 3 | backfill twice → identical checksum, watermark unmoved | met | `test_extract_load_flow.py`, `test_state_flow.py` |
 | 4 | bad batch → check fails, stale banner, evidence, issue body | met | `test_dq_flow.py`, `test_report_flow.py`, `test_investigate_flow.py` |
 | 5 | retries: 429 + Retry-After, 5xx, timeouts, 4xx | met | `test_soda_retry.py` |
-| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open** | 2026-12-09 scheduled: pipeline green (lag 0 h); 2026-12-10 03:39 UTC scheduled: completeness fail (#4), count restarts; **day 1:** 2026-12-10 06:17 cron (run 48664293316, 22:37 UTC) pipeline green, lag 0 h; deploy red until Pages is enabled |
+| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open** | 2026-12-09 scheduled: pipeline green (lag 0 h); 2026-12-10 03:39 UTC scheduled: completeness fail (#4), count restarts; **day 1:** 2026-12-10 06:17 cron (run 48664293316, 22:37 UTC) pipeline green, lag 0 h; 12-10 catch-up (run 48726161463) skipped correctly; from D70 deploy skips (green) while Pages is off |
 | 7 | CI green on main; README verified from a fresh checkout | met (CI on push) | `make setup`, `make check`, `make demo`, README links and mermaid render checked in a fresh clone |
 
 ## Live verification log
