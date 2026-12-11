@@ -26,6 +26,7 @@ Keep re-checking #1 (28.92 pp); close it as the new normal after ~2026-12-16 if 
 | M5d catch-up gate: skip only after a green pipeline job in the last 12 h (D68) | done 2026-12-10 | 6 | `tests/unit/test_catchup.py`, CI step on `/usr/bin/python3 -S` |
 | M5e `issues.sh` survives transient GitHub API errors; never re-sends a create blindly (D69) | done 2026-12-11 | 4, 6 | `tests/integration/test_issues_script.py` (real script vs `tests/fake_gh.py`) |
 | M5f deploy needs a report and skips with a notice while Pages is off (D70) | done 2026-12-11 | 6 (run status reflects data) | `tests/integration/test_pages_script.py` (real script vs stub `gh`) |
+| M5g cron keepalive: every run re-enables `pipeline.yml` via the API (D71) | done 2026-12-11 | 6 (schedule survives after commits stop) | `tests/integration/test_keepalive_script.py` (real script vs stub `gh`) |
 
 ## Completion criteria (DESIGN §6), verified from a fresh clone of the M5b commit on 2026-12-09
 
@@ -252,8 +253,9 @@ Keep re-checking #1 (28.92 pp); close it as the new normal after ~2026-12-16 if 
 
 ## Known risks / open questions
 - Pages not yet enabled (Asal); until then the deploy job fails while state still saves.
-- Cron keepalive (60-day inactivity rule) still open; the daily runner commits keep the
-  repo active for now.
+- Cron keepalive: job `keepalive` (D71) since 2026-12-11. It relies on an undocumented
+  GitHub behaviour (enable resets the 60-day timer); if a schedule is ever disabled anyway,
+  re-enable it under Actions > pipeline and record it here.
 - `SODA_APP_TOKEN` repository secret not yet set (optional; needed before daily schedule).
 
 - 2026-12-11 06:10 UTC run 48726161463 (schedule, 12:47 catch-up cron of 12-10, fc7f0f4):

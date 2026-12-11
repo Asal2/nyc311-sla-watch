@@ -135,7 +135,8 @@ SODA API ─┼▶ extract (keyset (:updated_at,:id), retries) ─▶ batch JSON
 - **Logging:** JSON lines with `run_id`, `step`, counts, durations; secrets redacted.
 - **Secrets:** `SODA_APP_TOKEN`, optional `LLM_API_KEY` in Actions secrets / `.env`.
 - **Free-tier upkeep:** GitHub disables cron on public repos after 60 days without
-  activity; a monthly keepalive check is documented and alerted.
+  activity; every pipeline run re-enables the workflow through the API (job `keepalive`,
+  D71) and a permanent failure turns the run red.
 
 ### Agentic AI
 

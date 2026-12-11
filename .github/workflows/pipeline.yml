@@ -74,6 +74,23 @@ jobs:
           fi
           echo "run=$run" >>"$GITHUB_OUTPUT"
 
+  # Re-enable this workflow on every run so GitHub does not disable the cron after 60 days
+  # without commits (D18, D71). Independent of the gate: a crashed gate must not stop it.
+  keepalive:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read   # sparse checkout of the script
+      actions: write   # PUT actions/workflows/pipeline.yml/enable
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/scripts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/keepalive.sh
+
   pipeline:
     needs: gate
     if: needs.gate.outputs.run == 'true'

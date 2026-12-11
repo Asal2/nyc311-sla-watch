@@ -41,7 +41,8 @@ Logs are JSON lines on stderr with `run_id`, `step`, counts and durations.
 - Job `pipeline`: restore newest state snapshot → [backfill] → extract-load → reconcile →
   transform → check → report → save state → investigate. Job `deploy` publishes to Pages
   when the report exit is 0 or 3. Job `issues` opens or comments on one
-  `dq-investigator` issue per warning/failing check.
+  `dq-investigator` issue per warning/failing check. Job `keepalive` re-enables
+  `pipeline.yml` on every run so GitHub keeps the cron after 60 days without commits (D71).
 - The **Verdict** step (in the step summary) is red when a required step failed, reconcile
   refused, or the report is stale. A warn never makes it red.
 - State lives as `state-<stamp>-<run>.db.gz` + `.sha256` assets on the release `state`;
@@ -70,6 +71,8 @@ window). Each 7-day slice is its own resumable batch; rerun to resume.
 | Freshness / volume warn | the source stopped refreshing or published a partial day | nothing to fix here; it clears when the source catches up; close the issue |
 | Job `issues` red, `gave up after 4 attempts` or `could not list open issues; nothing posted` | the GitHub API failed for ~30 s (transient errors are retried, D69) | re-run the failed job; at most one duplicate comment results (C6-1). A 4xx (e.g. 403) is not retried: check the job's `issues: write` permission |
 | Deploy job 404 | GitHub Pages is not enabled | Settings → Pages → Source: GitHub Actions |
+| Job `keepalive` red, `Cron keepalive failed` (HTTP 4xx) | the token cannot enable the workflow (permission or path) | check the job's `actions: write` permission and the workflow file name; a `::warning` (transient error) needs nothing |
+| No `schedule` runs for days, banner "This scheduled workflow is disabled" | GitHub disabled the cron despite D71 (its rule is undocumented) | Actions → pipeline → Enable workflow; record it in STATUS.md |
 | Many 429/503 retries in logs | SODA throttling | add the free `SODA_APP_TOKEN` repository secret |
 
 ## Upkeep
