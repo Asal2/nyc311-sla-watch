@@ -1,12 +1,11 @@
 # Status
 
-**Next action:** criterion 6 only: watch the scheduled runs (06:17 UTC daily) for 3
-consecutive green days with pipeline lag < 26 h. The 2026-12-10 03:39 UTC scheduled run
-failed completeness (issue #4, source mid-publish, see the diagnosis below), so the count
-restarts; D67 hardens the pager. Confirm the next run passes completeness and close #4.
-Deploy stays red until Asal enables Pages (Gmail 1a25706f36d3da9b). Keep re-checking #1.
-D68 (2026-12-10): a red run no longer suppresses the 12:47 catch-up; it now skips only
-after a green `pipeline` job in the last 12 h.
+**Next action:** criterion 6 only: watch the scheduled runs for 3 consecutive green days
+with pipeline lag < 26 h. Day 1 of 3: the 2026-12-10 06:17 cron (delivered 22:37 UTC, run
+48664293316) had a green `pipeline` job, completeness pass (the 12,040 rows missed on 12-10
+were re-read), lag 0 h; #4 closed. Its `issues` job failed on one GitHub HTTP 500 → D69
+(retries). Deploy stays red until Asal enables Pages (Gmail 1a25706f36d3da9b). Keep
+re-checking #1 (28.92 pp); close it as the new normal after ~2026-12-16 if it stays flat.
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -23,6 +22,7 @@ after a green `pipeline` job in the last 12 h.
 | M5b README + diagram + example output, `docs/OPERATIONS.md`, offline `make demo` (real CLI vs fake API), fresh-checkout verification | done 2026-12-09 | 1, 7 | `tests/integration/test_demo.py` |
 | M5c incident hardening: `probe` command + workflow (D66), slice-end confirmation in the pager (D67) | done 2026-12-10 | 1, 6 | `tests/unit/test_probe.py`, `tests/unit/test_soda_retry.py`, `tests/integration/test_extract_load_flow.py` |
 | M5d catch-up gate: skip only after a green pipeline job in the last 12 h (D68) | done 2026-12-10 | 6 | `tests/unit/test_catchup.py`, CI step on `/usr/bin/python3 -S` |
+| M5e `issues.sh` survives transient GitHub API errors; never re-sends a create blindly (D69) | done 2026-12-11 | 4, 6 | `tests/integration/test_issues_script.py` (real script vs `tests/fake_gh.py`) |
 
 ## Completion criteria (DESIGN §6), verified from a fresh clone of the M5b commit on 2026-12-09
 
@@ -33,7 +33,7 @@ after a green `pipeline` job in the last 12 h.
 | 3 | backfill twice → identical checksum, watermark unmoved | met | `test_extract_load_flow.py`, `test_state_flow.py` |
 | 4 | bad batch → check fails, stale banner, evidence, issue body | met | `test_dq_flow.py`, `test_report_flow.py`, `test_investigate_flow.py` |
 | 5 | retries: 429 + Retry-After, 5xx, timeouts, 4xx | met | `test_soda_retry.py` |
-| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open** | 2026-12-09 scheduled: pipeline green (lag 0 h); 2026-12-10 03:39 UTC scheduled: completeness fail (#4), count restarts; deploy red until Pages is enabled |
+| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open** | 2026-12-09 scheduled: pipeline green (lag 0 h); 2026-12-10 03:39 UTC scheduled: completeness fail (#4), count restarts; **day 1:** 2026-12-10 06:17 cron (run 48664293316, 22:37 UTC) pipeline green, lag 0 h; deploy red until Pages is enabled |
 | 7 | CI green on main; README verified from a fresh checkout | met (CI on push) | `make setup`, `make check`, `make demo`, README links and mermaid render checked in a fresh clone |
 
 ## Live verification log
@@ -105,6 +105,21 @@ after a green `pipeline` job in the last 12 h.
   has the run's last key time 02:32:41.463Z; `:id` tiebreak on a real row id is exact
   (2 / 55,385 rows after the 3rd-last / first id); a literal that is not a real row id
   (`'row-zzzz~…'`) compares as "everything", and `'row-'` is a 400 type mismatch.
+
+- 2026-12-10 UTC run 48664293316 (pipeline, `schedule` `17 6 * * *` delivered 22:37 UTC,
+  85f91cf): pipeline job green in 3 min 55 s: 112,185 read, 12,040 inserted (exactly the
+  rows #4 counted as missing), 46,372 updated, 0 quarantined; watermark 02:32:41.463Z →
+  02:32:49.240Z; no `soda_page_gap` lines. Reconcile 90 days, 0 surplus, 0 deleted.
+  Checks: completeness **pass** (0 missing), freshness pass (20.13 h), volume pass
+  (0.966), bad_close_rate warn (28.92), rest pass; report exit 0, 44 degraded groups,
+  lag 0 h. Job `issues` failed: one `gh: HTTP 500`, nothing posted (fixed by D69).
+  Deploy 404 (Pages).
+
+### Runner check 2026-12-11 00:40 UTC
+- #4 closed by the runner: the next run passed completeness and inserted the 12,040
+  missing rows, as the diagnosis predicted. Criterion 6 day 1 of 3.
+- #1 bad_close_rate 28.92 pp (24.02 on 12-10 03:39, 28.98 on 12-09): flat around 29 pp,
+  consistent with the DOB process-change diagnosis. Keep open until ~2026-12-16.
 
 ### Runner check 2026-12-10 18:40 UTC
 - No scheduled run since 03:39 UTC. That run was the **2026-12-09 12:47 catch-up**

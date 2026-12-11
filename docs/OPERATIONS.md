@@ -68,6 +68,7 @@ window). Each 7-day slice is its own resumable batch; rerun to resume.
 | Completeness fail right after the source refresh | a page was served by a replica that lacked the newest rows (2026-12-10, issue #4) | the 2 h overlap re-reads them next run; close the issue when completeness passes again |
 | Restore fails "corrupt" / checksum | newest snapshot is damaged | delete that `.db.gz` + `.sha256` pair from release `state`, rerun |
 | Freshness / volume warn | the source stopped refreshing or published a partial day | nothing to fix here; it clears when the source catches up; close the issue |
+| Job `issues` red, `gave up after 4 attempts` or `could not list open issues; nothing posted` | the GitHub API failed for ~30 s (transient errors are retried, D69) | re-run the failed job; at most one duplicate comment results (C6-1). A 4xx (e.g. 403) is not retried: check the job's `issues: write` permission |
 | Deploy job 404 | GitHub Pages is not enabled | Settings → Pages → Source: GitHub Actions |
 | Many 429/503 retries in logs | SODA throttling | add the free `SODA_APP_TOKEN` repository secret |
 
