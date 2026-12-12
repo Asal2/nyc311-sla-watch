@@ -38,7 +38,7 @@ de-lead-ops/projects/citibike-flow/.
 | 3 | backfill twice → identical checksum, watermark unmoved | met | `test_extract_load_flow.py`, `test_state_flow.py` |
 | 4 | bad batch → check fails, stale banner, evidence, issue body | met | `test_dq_flow.py`, `test_report_flow.py`, `test_investigate_flow.py` |
 | 5 | retries: 429 + Retry-After, 5xx, timeouts, 4xx | met | `test_soda_retry.py` |
-| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open (day 2 of 3)** | 2026-12-09 scheduled: pipeline green (lag 0 h); 2026-12-10 03:39 UTC scheduled: completeness fail (#4), count restarts; **day 1:** 2026-12-10 06:17 cron (run 48664293316, 22:37 UTC) pipeline green, lag 0 h; 12-10 catch-up (run 48726161463) skipped correctly; from D70 deploy skips (green) while Pages is off; **day 2:** 2026-12-11 dispatch run 48850354409 green, lag 0 h; 12-11 06:17 cron run 48897824903 (23:26 UTC) green, lag 0 h |
+| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open (day 2 of 3)** | 2026-12-09 scheduled: pipeline green (lag 0 h); 2026-12-10 03:39 UTC scheduled: completeness fail (#4), count restarts; **day 1:** 2026-12-10 06:17 cron (run 48664293316, 22:37 UTC) pipeline green, lag 0 h; 12-10 catch-up (run 48726161463) skipped correctly; from D70 deploy skips (green) while Pages is off; **day 2:** 2026-12-11 dispatch run 48850354409 green, lag 0 h; 12-11 06:17 cron run 48897824903 (23:26 UTC) green, lag 0 h; 12-11 12:47 catch-up (run 48940024755, 06:09 UTC 12-12) skipped correctly (green run 48897824903 < 12 h old), keepalive green |
 | 7 | CI green on main; README verified from a fresh checkout | met (CI on push) | `make setup`, `make check`, `make demo`, README links and mermaid render checked in a fresh clone |
 
 ## Live verification log
