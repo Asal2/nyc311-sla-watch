@@ -4,8 +4,8 @@
 was the 12-12 06:17 cron (run 49032351970, fired 22:07 UTC, all 5 jobs green, lag 0 h).
 The fresh clone of c48f99c passed `make setup lint typecheck test-unit test-integration demo`
 with 138 unit and 75 integration tests. **Next action (maintenance only):** check that
-the daily cron keeps firing and `keepalive` stays green. Close #7 once a run with D72
-passes `new_complaint_types`. Close #1 as the new normal after ~2026-12-16 if it stays
+the daily cron keeps firing and `keepalive` stays green. D72 is live-verified (run
+49047684258) and #7 is closed. Close #1 as the new normal after ~2026-12-16 if it stays
 flat (27–31 pp). Pages waits on Asal (Gmail 1a25706f36d3da9b).
 
 | Milestone | State | Proves criteria | Tests |
@@ -294,4 +294,10 @@ flat (27–31 pp). Pages waits on Asal (Gmail 1a25706f36d3da9b).
   has 10 source rows since 2025 (2025: 2, 2026: 8), all DEP "From Outfall". Recent ones:
   09-14, 10-29 (closed the same day) and 12-10 (In Progress). It is a rare known type
   with ~6-week gaps, not a taxonomy change → D72 (84-day lookback).
+- 2026-12-13 00:49 UTC run 49047684258 (dispatch by the runner, a2acd66, D72 live check):
+  all five jobs green. Incremental 110,889 re-read, all unchanged, 0 quarantined;
+  watermark unchanged at 2026-12-12T02:32:43Z. Same checked day (12-10):
+  new_complaint_types **pass** (0 new; "Dry Weather Discharge" was seen 10-29, inside 84
+  days), so the runner closed #7. Other checks as in run 49032351970: bad_close_rate warn
+  27.21 (#1). Lag 0 h. CI for a2acd66 (run 49047492345): 138 unit + 77 integration passed.
 
