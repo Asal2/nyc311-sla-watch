@@ -18,7 +18,7 @@ and M4's investigator reads the stored results as its evidence.
 | contract | fail | quarantine share of the latest batch > 1 % (fail) / > 0 (warn) | schema/format drift shows up as validation failures; the explicit `$select` already turns a dropped column into HTTP 400 |
 | freshness | fail | source lag = now − max(`source_updated_at`): warn > 26 h, fail > 72 h | stalled upstream |
 | volume | warn | requests created on the latest complete NY-local day vs mean of the same weekday over the 4 prior weeks: warn outside 50 %–200 %. `skipped` if < 2 baseline days. | storms/holidays are real, so warn only (D16) |
-| new_complaint_types | warn | complaint types created on the latest complete day that never appear in the prior 28 days | taxonomy changes break marts |
+| new_complaint_types | warn | complaint types created on the latest complete day that never appear in the prior 28 days (D72, 2026-12-12: prior 84 days) | taxonomy changes break marts |
 | bad_close_rate | warn | per agency with ≥ 30 closed rows in window, share of non-`ok` close_quality > 20 % | agency data-entry problems (D6) |
 | null_location | warn | share of `Unspecified` community board > 10 % | report grain depends on it |
 

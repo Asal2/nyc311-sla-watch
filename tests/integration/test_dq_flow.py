@@ -110,7 +110,10 @@ def _run(conn: Any, url: str, cfg: Config, run_id: str) -> dict[str, dq.CheckRes
     return {r.check_id: r for r in results}
 
 
-def test_clean_run_passes_every_check(env: tuple[FakeSoda, str, Config]) -> None:
+def test_clean_run_passes_every_check(
+    env: tuple[FakeSoda, str, Config], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dq, "NEW_TYPE_LOOKBACK_DAYS", 28)  # the fixture holds 42 days
     _, url, cfg = env
     conn = warehouse.connect(cfg.db_path)
     res = _run(conn, url, cfg, "run1")
@@ -237,7 +240,7 @@ def test_agency_bad_close_rise_and_new_type_warn_without_blocking(
 ) -> None:
     # 7 days x 3 DSNY rows = 21 recent rows; the production minimum (30) would skip it.
     monkeypatch.setattr(dq, "BAD_CLOSE_MIN_ROWS", 20)
-    rows = history()
+    rows = history(days=90)
     for r in rows:
         created = datetime.fromisoformat(r["created_date"])
         if r["agency"] == "DSNY" and created.date() >= TODAY - timedelta(days=7):
@@ -264,3 +267,42 @@ def test_agency_bad_close_rise_and_new_type_warn_without_blocking(
         {"complaint_type": "Scaffold Safety", "agency": "DOT", "rows": 1}
     ]
     assert not dq.blocking(list(res.values()))  # warnings never block publishing
+
+
+def test_new_type_uses_a_fixed_84_day_lookback(tmp_path: Path) -> None:
+    """D72 / issue #7: a type seen 37 days before the checked day is known; one last seen
+    86 days before (past the 84-day lookback) is new again, however much history is kept."""
+    day = TODAY - timedelta(days=dq.VOLUME_LAG_DAYS)  # the day the check looks at
+    at = datetime.combine(day, datetime.min.time())
+    upd = "2026-11-20T11:00:00.000Z"
+    rows = history(days=90)
+    rows += [
+        _row(89000002, "DEP", "Dry Weather Discharge", at - timedelta(days=37), upd),
+        _row(89000003, "DEP", "Dry Weather Discharge", at + timedelta(hours=13), upd),
+        _row(89000004, "DOT", "Scaffold Safety", at - timedelta(days=86), upd),
+        _row(89000005, "DOT", "Scaffold Safety", at + timedelta(hours=14), upd),
+        _row(89000006, "DOT", "Scaffold Safety", at + timedelta(hours=23, minutes=59), upd),
+        # the next day's row is outside the checked day
+        _row(89000007, "HPD", "Lead", at + timedelta(days=1, hours=1), upd),
+    ]
+    cfg = Config(db_path=tmp_path / "wh.db", landing_dir=tmp_path / "landing", page_size=100)
+    with serve(FakeSoda(rows)) as url:
+        conn = warehouse.connect(cfg.db_path)
+        res = _run(conn, url, cfg, "run1")
+
+    new = res["new_complaint_types"]
+    assert (new.status, new.observed) == ("warn", 1.0)
+    assert new.details == {
+        "day": day.isoformat(),
+        "lookback_days": 84,
+        "new_types": [{"complaint_type": "Scaffold Safety", "agency": "DOT", "rows": 2}],
+    }
+
+
+def test_new_type_check_skips_until_the_lookback_is_loaded(tmp_path: Path) -> None:
+    cfg = Config(db_path=tmp_path / "wh.db", landing_dir=tmp_path / "landing", page_size=100)
+    with serve(FakeSoda(history(days=60))) as url:
+        conn = warehouse.connect(cfg.db_path)
+        res = _run(conn, url, cfg, "run1")
+    assert res["new_complaint_types"].status == "skipped"
+    assert res["bad_close_rate"].status != "skipped"  # 35 days is enough for that one

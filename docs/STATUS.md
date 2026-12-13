@@ -1,14 +1,12 @@
 # Status
 
-**Next action:** criterion 6 only: 3 consecutive green days with pipeline lag < 26 h.
-Day 1 = 2026-12-10 (cron run 48664293316). **Day 2 = 2026-12-11, confirmed twice:**
-dispatch run 48850354409 and the 12-11 06:17 cron itself (run 48897824903, fired
-23:26 UTC, all 5 jobs green, lag 0 h). Day 3 = 2026-12-12 (06:17 cron, expected
-~23:00 UTC on 12-12). If no green pipeline job for 12-12 has finished by ~2026-12-13
-06:00 UTC, dispatch one. Pages waits on Asal (Gmail 1a25706f36d3da9b). Keep re-checking
-#1 (28.31 pp, flat across 3 runs); close it as the new normal after ~2026-12-16 if it
-stays flat. Project 2 (citibike-flow) design v2 is reviewed and waiting in
-de-lead-ops/projects/citibike-flow/.
+**Project complete (2026-12-12):** all 7 completion criteria are met. Criterion 6's day 3
+was the 12-12 06:17 cron (run 49032351970, fired 22:07 UTC, all 5 jobs green, lag 0 h).
+The fresh clone of c48f99c passed `make setup lint typecheck test-unit test-integration demo`
+with 138 unit and 75 integration tests. **Next action (maintenance only):** check that
+the daily cron keeps firing and `keepalive` stays green. Close #7 once a run with D72
+passes `new_complaint_types`. Close #1 as the new normal after ~2026-12-16 if it stays
+flat (27–31 pp). Pages waits on Asal (Gmail 1a25706f36d3da9b).
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -28,6 +26,7 @@ de-lead-ops/projects/citibike-flow/.
 | M5e `issues.sh` survives transient GitHub API errors; never re-sends a create blindly (D69) | done 2026-12-11 | 4, 6 | `tests/integration/test_issues_script.py` (real script vs `tests/fake_gh.py`) |
 | M5f deploy needs a report and skips with a notice while Pages is off (D70) | done 2026-12-11 | 6 (run status reflects data) | `tests/integration/test_pages_script.py` (real script vs stub `gh`) |
 | M5g cron keepalive: every run re-enables `pipeline.yml` via the API (D71) | done 2026-12-11 | 6 (schedule survives after commits stop) | `tests/integration/test_keepalive_script.py` (real script vs stub `gh`) |
+| M5h `new_complaint_types` fixed 84-day lookback (D72, issue #7) | done 2026-12-12 | 4 (warnings carry news) | `tests/integration/test_dq_flow.py` |
 
 ## Completion criteria (DESIGN §6), verified from a fresh clone of the M5b commit on 2026-12-09
 
@@ -38,7 +37,7 @@ de-lead-ops/projects/citibike-flow/.
 | 3 | backfill twice → identical checksum, watermark unmoved | met | `test_extract_load_flow.py`, `test_state_flow.py` |
 | 4 | bad batch → check fails, stale banner, evidence, issue body | met | `test_dq_flow.py`, `test_report_flow.py`, `test_investigate_flow.py` |
 | 5 | retries: 429 + Retry-After, 5xx, timeouts, 4xx | met | `test_soda_retry.py` |
-| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **open (day 2 of 3)** | 2026-12-09 scheduled: pipeline green (lag 0 h); 2026-12-10 03:39 UTC scheduled: completeness fail (#4), count restarts; **day 1:** 2026-12-10 06:17 cron (run 48664293316, 22:37 UTC) pipeline green, lag 0 h; 12-10 catch-up (run 48726161463) skipped correctly; from D70 deploy skips (green) while Pages is off; **day 2:** 2026-12-11 dispatch run 48850354409 green, lag 0 h; 12-11 06:17 cron run 48897824903 (23:26 UTC) green, lag 0 h; 12-11 12:47 catch-up (run 48940024755, 06:09 UTC 12-12) skipped correctly (green run 48897824903 < 12 h old), keepalive green |
+| 6 | 3 consecutive green scheduled days, pipeline lag < 26 h | **met 2026-12-12** (days 12-10, 12-11, 12-12) | 2026-12-09 scheduled: pipeline green (lag 0 h); 2026-12-10 03:39 UTC scheduled: completeness fail (#4), count restarts; **day 1:** 2026-12-10 06:17 cron (run 48664293316, 22:37 UTC) pipeline green, lag 0 h; 12-10 catch-up (run 48726161463) skipped correctly; from D70 deploy skips (green) while Pages is off; **day 2:** 2026-12-11 dispatch run 48850354409 green, lag 0 h; 12-11 06:17 cron run 48897824903 (23:26 UTC) green, lag 0 h; 12-11 12:47 catch-up (run 48940024755, 06:09 UTC 12-12) skipped correctly (green run 48897824903 < 12 h old), keepalive green; **day 3:** 2026-12-12 06:17 cron run 49032351970 (22:07 UTC) all 5 jobs green, lag 0 h |
 | 7 | CI green on main; README verified from a fresh checkout | met (CI on push) | `make setup`, `make check`, `make demo`, README links and mermaid render checked in a fresh clone |
 
 ## Live verification log
@@ -231,8 +230,8 @@ de-lead-ops/projects/citibike-flow/.
 - After the first live deletes, completeness counts fewer landed rows (R7-7): expected.
 
 ## M5b notes
-- `make demo` = `python3 tests/integration/test_demo.py demo-site` (D64): 945 synthetic
-  rows over 63 days, real CLI in subprocesses against `fake_soda`, asserts one degraded
+- `make demo` = `python3 tests/integration/test_demo.py demo-site` (D64): 1,320 synthetic
+  rows over 88 days (63 before D72), real CLI in subprocesses against `fake_soda`, asserts one degraded
   group, all checks pass and an unchanged checksum on re-run. ~2 s; also runs in
   `make test-integration`.
 - README is the short view; config, CLI exit codes, workflow and refusal runbook are in
@@ -283,3 +282,16 @@ de-lead-ops/projects/citibike-flow/.
   Checks: completeness, contract, freshness (20.95 h), volume (1.009) pass;
   bad_close_rate warn 28.31 (#1 commented, flat). Report written, lag 0 h. Deploy
   skipped with the Pages-off notice (D70).
+- 2026-12-12 22:07 UTC run 49032351970 (**schedule**, `SCHEDULE: 17 6 * * *`, c48f99c):
+  the 12-12 06:17 cron, 16 h late, **criterion 6 day 3**. All five jobs green;
+  `keepalive` re-enabled pipeline.yml. The source refresh landed: 124,026 fetched,
+  11,507 inserted, 99,382 updated, 13,137 unchanged, 0 quarantined; watermark
+  2026-12-11T02:32:47Z → 2026-12-12T02:32:43Z. Checks: completeness, contract, freshness
+  (19.61 h) and volume (0.971) pass. bad_close_rate warn 27.21 (#1 commented; DOB
+  instant_close is 100 % of the rise, flat). new_complaint_types warn 1 → **#7** (DEP "Dry
+  Weather Discharge", 1 row on 12-10). Lag 0 h. Deploy skipped with the Pages-off notice.
+- 2026-12-13 00:39 UTC probe run 49046759729 (diagnosis of #7): "Dry Weather Discharge"
+  has 10 source rows since 2025 (2025: 2, 2026: 8), all DEP "From Outfall". Recent ones:
+  09-14, 10-29 (closed the same day) and 12-10 (In Progress). It is a rare known type
+  with ~6-week gaps, not a taxonomy change → D72 (84-day lookback).
+

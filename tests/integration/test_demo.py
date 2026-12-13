@@ -3,7 +3,7 @@
 `make demo` runs this file as a script and leaves the published site in `demo-site/`;
 pytest runs the same flow into a temp dir so the README command can't rot (D64).
 
-Data: 63 NY-local days before today, 3 agencies x 5 requests/day in one community
+Data: 88 NY-local days before today, 3 agencies x 5 requests/day in one community
 board, closed 20 h after creation. In the latest week that is mature for 7 days, DEP
 "Water Leak" requests take 10 days to close, so the degradation mart flags it.
 Every step's exit code is checked; a second extract-load must leave the warehouse
@@ -31,7 +31,7 @@ pytestmark = pytest.mark.integration
 
 ROOT = Path(__file__).resolve().parents[2]
 NY = ZoneInfo("America/New_York")
-DAYS = 63  # covers the latest mature week + 4 baseline weeks on any weekday (R8-2)
+DAYS = 88  # latest mature week + 4 baseline weeks (R8-2); 86-day new-type lookback (D72)
 PER_DAY = 5  # 35 per weekly cohort >= MIN_COHORT (30) without patching (R8-1)
 AGENCIES = [("DSNY", "Missed Collection"), ("DEP", "Water Leak"), ("NYPD", "Noise - Street")]
 DEGRADED = ("DEP", "Water Leak")

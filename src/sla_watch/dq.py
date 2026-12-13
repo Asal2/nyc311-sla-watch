@@ -38,6 +38,10 @@ CREATED_LAG_WARN_H = 48.0
 VOLUME_LOW, VOLUME_HIGH = 0.5, 2.0
 VOLUME_LAG_DAYS = 2
 HISTORY_DAYS = 28
+# new_complaint_types (warn): "new" = not seen in the NEW_TYPE_LOOKBACK_DAYS before the
+# checked day (D72). Fixed, so the answer doesn't depend on warehouse age or prune
+# weekday; 84 + VOLUME_LAG_DAYS (2) = 86 days fits a fresh 90-day bootstrap.
+NEW_TYPE_LOOKBACK_DAYS = 84
 # bad_close_rate (warn): agency's last-7-day bad-close share vs its own prior 28 days.
 BAD_CLOSE_RISE_PP = 10.0
 BAD_CLOSE_MIN_ROWS = 30
@@ -299,18 +303,29 @@ def check_volume(conn: sqlite3.Connection, ctx: Context) -> CheckResult:
 
 def check_new_complaint_types(conn: sqlite3.Connection, ctx: Context) -> CheckResult:
     day = _volume_day(ctx)
-    first = day - timedelta(days=HISTORY_DAYS)
+    first = day - timedelta(days=NEW_TYPE_LOOKBACK_DAYS)
     if not _has_history(conn, first):
         return CheckResult(
-            "new_complaint_types", "warn", "skipped", details={"reason": "history < 28 days"}
+            "new_complaint_types",
+            "warn",
+            "skipped",
+            details={"reason": f"history < {NEW_TYPE_LOOKBACK_DAYS} days"},
         )
+    # A 28-day lookback warned on every reappearance of rare known types: DEP "Dry
+    # Weather Discharge" has ~10 rows since 2025 with ~6-week gaps (D72, issue #7).
+    next_day = day + timedelta(days=1)
     rows = conn.execute(
         "SELECT complaint_type, agency, COUNT(*) AS n FROM raw_requests "
-        "WHERE deleted_at_source = 0 AND substr(created_date, 1, 10) = ? "
+        "WHERE deleted_at_source = 0 AND created_date >= ? AND created_date < ? "
         "AND complaint_type NOT IN (SELECT complaint_type FROM raw_requests "
         "  WHERE deleted_at_source = 0 AND created_date >= ? AND created_date < ?) "
         "GROUP BY complaint_type, agency ORDER BY n DESC, complaint_type LIMIT 10",
-        (day.isoformat(), f"{first.isoformat()}T00:00:00", f"{day.isoformat()}T00:00:00"),
+        (
+            f"{day.isoformat()}T00:00:00",
+            f"{next_day.isoformat()}T00:00:00",
+            f"{first.isoformat()}T00:00:00",
+            f"{day.isoformat()}T00:00:00",
+        ),
     ).fetchall()
     new = [{"complaint_type": t, "agency": a, "rows": int(n)} for t, a, n in rows]
     return CheckResult(
@@ -319,7 +334,11 @@ def check_new_complaint_types(conn: sqlite3.Connection, ctx: Context) -> CheckRe
         "warn" if new else "pass",
         observed=float(len(new)),
         warn_threshold=0.0,
-        details={"day": day.isoformat(), "new_types": new},
+        details={
+            "day": day.isoformat(),
+            "lookback_days": NEW_TYPE_LOOKBACK_DAYS,
+            "new_types": new,
+        },
     )
 
 

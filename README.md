@@ -59,7 +59,7 @@ make check   # ruff + mypy --strict + unit + integration tests (what CI runs); n
 make demo    # the real CLI end to end against a local fake API; report in demo-site/
 ```
 
-`make demo` loads 945 synthetic requests, reconciles, transforms, checks, publishes,
+`make demo` loads 1,320 synthetic requests, reconciles, transforms, checks, publishes,
 then loads the same data again and proves nothing changed. It prints one line per step
 and exits non-zero if any step misbehaves.
 
