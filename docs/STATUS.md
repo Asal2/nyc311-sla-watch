@@ -5,8 +5,9 @@ was the 12-12 06:17 cron (run 49032351970, fired 22:07 UTC, all 5 jobs green, la
 The fresh clone of c48f99c passed `make setup lint typecheck test-unit test-integration demo`
 with 138 unit and 75 integration tests. **Next action (maintenance only):** check that
 the daily cron keeps firing and `keepalive` stays green. D72 is live-verified (run
-49047684258) and #7 is closed. #1 stays open until the 28-day baseline has
-absorbed the DOB change (~2027-01-06): it is flat (24–29 pp, 12-13 to 12-16), but the
+49047684258) and #7 is closed. The bad_close_rate warning is now tracked in #8
+(#1 was closed by accident on 12-16, see the runner check below). #8 stays open until the
+28-day baseline has absorbed the DOB change (~2027-01-06): it is flat (24–29 pp), but the
 check still warns, so closing it now would only make the next run open a new issue
 (`issues.sh` comments on open issues only). Pages waits on Asal (Gmail 1a25706f36d3da9b).
 
@@ -120,6 +121,15 @@ check still warns, so closing it now would only make the next run open a new iss
   (0.966), bad_close_rate warn (28.92), rest pass; report exit 0, 44 degraded groups,
   lag 0 h. Job `issues` failed: one `gh: HTTP 500`, nothing posted (fixed by D69).
   Deploy 404 (Pages).
+
+### Runner check 2026-12-16 18:40 UTC
+- Scheduled run 49855963896 (17:12 UTC) green: gate, keepalive, pipeline, issues, deploy.
+- #1 was closed at 07:48 UTC by the push of 54fadf3: its commit body said "The plan was to
+  close #1 …", and GitHub reads "close #N" in a commit on `main` as a closing keyword. The
+  next run then opened #8 for the same check (25.95 pp, 100 % DOB `instant_close`), which
+  is exactly what keeping #1 open was meant to avoid. No data impact: #8 now carries the
+  warning and is the issue to watch; #1 stays closed. Lesson (in the de-lead-ops runbook):
+  never write `close/fix/resolve #N` in commit messages unless the commit should close it.
 
 ### Runner check 2026-12-16 07:40 UTC
 - Scheduled runs 49700308317 (02:18 UTC) and 49732079786 (06:07 UTC) green; the cron
