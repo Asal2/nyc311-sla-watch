@@ -5,8 +5,10 @@ was the 12-12 06:17 cron (run 49032351970, fired 22:07 UTC, all 5 jobs green, la
 The fresh clone of c48f99c passed `make setup lint typecheck test-unit test-integration demo`
 with 138 unit and 75 integration tests. **Next action (maintenance only):** check that
 the daily cron keeps firing and `keepalive` stays green. D72 is live-verified (run
-49047684258) and #7 is closed. Close #1 as the new normal after ~2026-12-16 if it stays
-flat (27–31 pp). Pages waits on Asal (Gmail 1a25706f36d3da9b).
+49047684258) and #7 is closed. #1 stays open until the 28-day baseline has
+absorbed the DOB change (~2027-01-06): it is flat (24–29 pp, 12-13 to 12-16), but the
+check still warns, so closing it now would only make the next run open a new issue
+(`issues.sh` comments on open issues only). Pages waits on Asal (Gmail 1a25706f36d3da9b).
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -118,6 +120,12 @@ flat (27–31 pp). Pages waits on Asal (Gmail 1a25706f36d3da9b).
   (0.966), bad_close_rate warn (28.92), rest pass; report exit 0, 44 degraded groups,
   lag 0 h. Job `issues` failed: one `gh: HTTP 500`, nothing posted (fixed by D69).
   Deploy 404 (Pages).
+
+### Runner check 2026-12-16 07:40 UTC
+- Scheduled runs 49700308317 (02:18 UTC) and 49732079786 (06:07 UTC) green; the cron
+  keeps firing. #1 bad_close_rate: 27.21 → 24.18 → 24.74 → 28.58 pp (12-13 to 12-16),
+  still 100 % DOB `instant_close`. Decision: keep #1 open until the baseline catches up
+  (see Next action); no code change.
 
 ### Runner check 2026-12-11 00:40 UTC
 - #4 closed by the runner: the next run passed completeness and inserted the 12,040
