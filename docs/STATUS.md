@@ -9,7 +9,9 @@ the daily cron keeps firing and `keepalive` stays green. D72 is live-verified (r
 (#1 was closed by accident on 12-16, see the runner check below). #8 stays open until the
 28-day baseline has absorbed the DOB change (~2027-01-06): it is flat (24–29 pp), but the
 check still warns, so closing it now would only make the next run open a new issue
-(`issues.sh` comments on open issues only). Pages waits on Asal (Gmail 1a25706f36d3da9b).
+(`issues.sh` comments on open issues only). #9 (DOT "Leaning Bar", a rare known type
+outside the 84-day lookback, diagnosed 2026-12-18) closes after the next passing
+new_complaint_types run. Pages waits on Asal (Gmail 1a25706f36d3da9b).
 
 | Milestone | State | Proves criteria | Tests |
 |---|---|---|---|
@@ -121,6 +123,21 @@ check still warns, so closing it now would only make the next run open a new iss
   (0.966), bad_close_rate warn (28.92), rest pass; report exit 0, 44 degraded groups,
   lag 0 h. Job `issues` failed: one `gh: HTTP 500`, nothing posted (fixed by D69).
   Deploy 404 (Pages).
+
+### Runner check 2026-12-18 18:45 UTC (diagnosis of #9)
+- Scheduled runs 50297329313 (12:40 UTC; all five jobs green) and 50354450035 (17:54 UTC,
+  catch-up; gate + keepalive green, rest skipped as designed by D68).
+- #8 bad_close_rate 23.24 pp, 100 % DOB `instant_close`: flat (23–29 pp). Keep open
+  until ~2027-01-06.
+- Run 50297329313 opened **#9**: new_complaint_types warn, DOT "Leaning Bar", 1 row on
+  12-16. Probe run 50362959083 (D66, read-only): 12 source rows since 2024-08, all DOT
+  (2024-08: 6, then 1 each in 2025-05, 2025-06, 2025-11, 2026-04, 2026-05, 2026-06,
+  2026-12); descriptor "Damaged/Bent/Loose/Leaning" (also "Graffiti", "Missing"). The
+  previous row was 2026-06-15, 184 days before, so it sits outside D72's 84-day lookback.
+  This is D72's documented known limit (a type rarer than once per 12 weeks still warns),
+  not a taxonomy change. No code change: widening the lookback brings back the
+  warehouse-age dependence D72 rejected, and the check is warn-only. The runner closes #9
+  once a run passes new_complaint_types (as with #7).
 
 ### Runner check 2026-12-16 18:40 UTC
 - Scheduled run 49855963896 (17:12 UTC) green: gate, keepalive, pipeline, issues, deploy.
